@@ -262,6 +262,7 @@ export default function ThreadView({ messages, busy, status, pending, files, bra
   const [providers, setProviders] = useState<any[]>([]);
   const [prov, setProv] = useState(() => savedChoice().prov);
   const [models, setModels] = useState<any[]>([]);
+  const [usage, setUsage] = useState<any>(null);
   const [mid, setMid] = useState(() => savedChoice().mid);
   const [customModel, setCustomModel] = useState(false);
   const [skills, setSkills] = useState<Skill[]>([]);
@@ -302,6 +303,14 @@ export default function ThreadView({ messages, busy, status, pending, files, bra
     }).catch(() => { if (live) { setModels([]); setCustomModel(true); } });
     return () => { live = false; };
   }, [prov]); // eslint-disable-line
+  useEffect(() => {
+    if (!['free', 'compiwer-free', 'compiwer-deepseek'].includes(prov)) { setUsage(null); return; }
+    let live = true;
+    const load = () => api.usage(prov).then((u) => { if (live) setUsage(u.usage || null); }).catch(() => { if (live) setUsage(null); });
+    load();
+    const id = window.setInterval(load, 60_000);
+    return () => { live = false; window.clearInterval(id); };
+  }, [prov]);
   useEffect(() => {
     setModel(`${prov}:${mid}`);
     if (prov) { try { localStorage.setItem('mtrini.chatModel', JSON.stringify({ prov, mid })); } catch { /* private mode */ } }
@@ -451,13 +460,13 @@ export default function ThreadView({ messages, busy, status, pending, files, bra
             )}
             {prov === 'compiwer-free' && (
               <p className="hint freenote">
-                You're on Compiwer Free: Grok 4.7, free from Compiwer AI through <a href="https://100miliongrok.top" target="_blank" rel="noreferrer">100miliongrok</a>.
+                You're on Compiwer Free: Grok 4.7, free from Compiwer AI. Powered by <a href="https://100miliongrok.top" target="_blank" rel="noreferrer">100miliongrok</a>.
                 It has a daily limit; connect any provider in <a onClick={onGoSettings}>Settings</a> for more.
               </p>
             )}
             {prov === 'compiwer-deepseek' && (
               <p className="hint freenote">
-                You're on Compiwer Free: DeepSeek V4.1 Flash, free from Compiwer AI through <a href="https://100milionseek.top" target="_blank" rel="noreferrer">100milionseek</a>.
+                You're on Compiwer Free: DeepSeek V4.1 Flash, free from Compiwer AI. Powered by <a href="https://100milionseek.top" target="_blank" rel="noreferrer">100milionseek</a>.
                 It has a daily limit; connect any provider in <a onClick={onGoSettings}>Settings</a> for more.
               </p>
             )}
@@ -608,6 +617,19 @@ export default function ThreadView({ messages, busy, status, pending, files, bra
                   {models.map((m) => <option key={m.id} value={m.id}>{m.label || m.id}</option>)}
                   <option value={CUSTOM}>Other model id…</option>
                 </select>
+                {usage && (
+                  <span className="hint mono" title="Tokens used today by this install / daily allowance"
+                    style={{ whiteSpace: 'nowrap', marginLeft: 4 }}>
+                    {usage.used}M / {usage.limit}M today
+                  </span>
+                )}
+                {(prov === 'compiwer-free' || prov === 'compiwer-deepseek') && (
+                  <a className="hint" style={{ whiteSpace: 'nowrap', marginLeft: 6 }}
+                    href={prov === 'compiwer-free' ? 'https://100miliongrok.top' : 'https://100milionseek.top'}
+                    target="_blank" rel="noreferrer">
+                    Powered by {prov === 'compiwer-free' ? '100miliongrok' : '100milionseek'}
+                  </a>
+                )}
                 {(customModel || !current) && (
                   <input className="pillselect" value={mid} onChange={(e) => setMid(e.target.value.trim())} aria-label="Model id"
                     style={{ minWidth: 130 }} placeholder="model id" />

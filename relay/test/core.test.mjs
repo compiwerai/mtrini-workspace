@@ -144,7 +144,12 @@ test("usage scanner copes with chunks split mid-line", () => {
 
 test("health and models answer without a key", async () => {
   const r = await handle(new Request("https://relay.test/health"), {}, {});
-  assert.deepEqual(await r.json(), { ok: true, service: "mtrini-free", model: "qwen38", configured: false });
+  const h = await r.json();
+  assert.equal(h.ok, true);
+  assert.equal(h.service, "mtrini-free");
+  assert.equal(h.model, "qwen38");
+  assert.equal(h.configured, false);
+  assert.equal(h.keys, 0);
   const m = await (await handle(new Request("https://relay.test/v1/models"), {}, {})).json();
   assert.equal(m.data[0].id, "qwen38");
 });
@@ -201,6 +206,23 @@ test("each Compiwer relay reports its own name and model", async () => {
     ["compiwer-deepseek", "deepseek-v4.1-flash-free"]]) {
     const env = { SERVICE: service, MODEL: model, OWNER: "compiwer", UPSTREAM_KEYS: "k" };
     const h = await (await handle(new Request("https://relay.test/health"), env, {})).json();
-    assert.deepEqual(h, { ok: true, service, model, configured: true });
+    assert.equal(h.ok, true);
+    assert.equal(h.service, service);
+    assert.equal(h.model, model);
+    assert.equal(h.configured, true);
+    assert.equal(h.keys, 1);
+    assert.ok(h.limits.userDaily > 0);
   }
+});
+
+test("health reports this install's usage and the number of upstream keys", async () => {
+  const env = { SERVICE: "compiwer-deepseek", MODEL: "deepseek-v4.1-flash-free",
+    UPSTREAM_KEYS: "k1,k2", USER_DAILY_USD: "2", GLOBAL_DAILY_USD: "90" };
+  const limiter = new Limiter(new MemStorage(), env);
+  await limiter.record(USER, "1.2.3.4", 0.5);
+  const h = await (await handle(new Request("https://relay.test/health?install=" + USER), env, { limiter })).json();
+  assert.equal(h.keys, 2);
+  assert.equal(h.usage.user, 0.5);
+  assert.equal(h.limits.userDaily, 2);
+  assert.equal(h.limits.globalDaily, 90);
 });

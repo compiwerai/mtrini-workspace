@@ -71,6 +71,7 @@ export const api = {
   configureProvider: (b: any) => j('/api/providers/configure', { method: 'POST', body: JSON.stringify(b) }),
   disconnect: (provider: string) => j('/api/providers/disconnect', { method: 'POST', body: JSON.stringify({ provider }) }),
   models: (provider: string) => j<any>(`/api/models?provider=${encodeURIComponent(provider)}`),
+  usage: (provider: string) => j<{ usage: any }>(`/api/usage?provider=${encodeURIComponent(provider)}`),
   registry: () => j<any>('/api/registry'),
   project: () => j<any>('/api/project'),
   skills: () => j<{ skills: Skill[] }>('/api/skills'),

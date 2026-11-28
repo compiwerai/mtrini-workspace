@@ -220,7 +220,16 @@ async function route(request, env, deps) {
   const path = url.pathname.replace(/\/+$/, "");
 
   if (request.method === "GET" && (path === "" || path === "/health")) {
-    return json({ ok: true, service: cfg.SERVICE, model: cfg.MODEL, configured: keysOf(env).length > 0 });
+    const install = url.searchParams.get("install") || request.headers.get("x-mtrini-install") || "";
+    let usage = null;
+    if (/^[0-9a-f]{32}$/.test(install) && deps.limiter?.usage) {
+      try { usage = await deps.limiter.usage(install); } catch { /* no stored usage yet */ }
+    }
+    // Prices are 1.00 per million tokens on the free relays, so these limits read as millions of tokens.
+    return json({ ok: true, service: cfg.SERVICE, model: cfg.MODEL,
+      configured: keysOf(env).length > 0, keys: keysOf(env).length,
+      limits: { userDaily: num(cfg.USER_DAILY_USD), globalDaily: num(cfg.GLOBAL_DAILY_USD) },
+      usage });
   }
   if (request.method === "GET" && path === "/v1/models") {
     return json({ object: "list", data: [{ id: cfg.MODEL, object: "model", owned_by: cfg.OWNER }] });

@@ -4,11 +4,11 @@ VSVersionInfo(
   kids=[StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'Compiwer AI'),
       StringStruct('FileDescription', 'Mtrini Workspace - Your AI. Your code. Your workspace.'),
-      StringStruct('FileVersion', '0.9.6'),
+      StringStruct('FileVersion', '0.9.7'),
       StringStruct('InternalName', 'MtriniWorkspace'),
       StringStruct('LegalCopyright', 'Copyright 2026 Compiwer AI (Apache-2.0)'),
       StringStruct('OriginalFilename', 'MtriniWorkspace.exe'),
       StringStruct('ProductName', 'Mtrini Workspace'),
-      StringStruct('ProductVersion', '0.9.6')])]),
+      StringStruct('ProductVersion', '0.9.7')])]),
         VarFileInfo([VarStruct('Translation', [1033, 1200])])]
 )

@@ -105,6 +105,22 @@ class FreeProvider(OpenAICompatibleProvider):
     def relay() -> str:
         return free_relay_url()
 
+    async def usage(self) -> dict[str, Any] | None:
+        """Today's allowance from the relay, for the composer's model menu. Never raises."""
+        try:
+            async with httpx.AsyncClient() as c:
+                r = await c.get(self.relay() + "/health", params={"install": install_id()}, timeout=10)
+                r.raise_for_status()
+                d = r.json()
+            u, lim = d.get("usage") or {}, d.get("limits") or {}
+            return {"used": round(float(u.get("user") or 0), 2),
+                    "limit": round(float(lim.get("userDaily") or 0), 2),
+                    "totalUsed": round(float(u.get("total") or 0), 2),
+                    "totalLimit": round(float(lim.get("globalDaily") or 0), 2),
+                    "keys": int(d.get("keys") or 0)}
+        except Exception:
+            return None
+
     def _headers(self) -> dict[str, str]:
         return {**super()._headers(), "X-Mtrini-Install": install_id()}
 

@@ -482,6 +482,22 @@ def api_models(provider: str = "local", workspace: str | None = None):
         raise HTTPException(502, f"Provider error: {e}")
 
 
+@app.get("/api/usage")
+def api_usage(provider: str, workspace: str | None = None):
+    """Remaining free-model allowance for this install, shown next to the model menu."""
+    r = root(workspace)
+    p = build_provider(provider, r, provider_settings(r, provider))
+    get_usage = getattr(p, "usage", None)
+    if not callable(get_usage):
+        return {"usage": None}
+    import anyio
+
+    try:
+        return {"usage": anyio.run(get_usage)}
+    except Exception:
+        return {"usage": None}
+
+
 # ---- local model registry ----
 
 @app.get("/api/registry")
