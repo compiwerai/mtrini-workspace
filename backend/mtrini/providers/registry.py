@@ -81,6 +81,8 @@ def build_provider(name: str, root: Path, settings: dict[str, Any] | None = None
         return _free.CompiwerFreeProvider()
     if name == "compiwer-deepseek":
         return _free.CompiwerDeepSeekProvider()
+    if name == "compiwer-glm":
+        return _free.CompiwerGlmProvider()
     if name in _agent_cli.CLIS:  # your own Claude Code / Codex / Gemini CLI login
         return _agent_cli.AgentCLIProvider(name)
     if name.startswith("custom-"):  # one of your own OpenAI-compatible providers
@@ -139,6 +141,11 @@ COMPIWER_DEEPSEEK_META = {"id": "compiwer-deepseek", "label": _free.COMPIWER_DEE
                           "needsKey": False, "free": True,
                           "defaultModel": _free.COMPIWER_DEEPSEEK_MODEL,
                           "hint": "DeepSeek V4.1 Flash, free from Compiwer AI with a daily limit. No key needed."}
+# Compiwer Free's third model: GLM 5.3 Flash, also on 100miliongrok.
+COMPIWER_GLM_META = {"id": "compiwer-glm", "label": _free.COMPIWER_GLM_LABEL,
+                     "needsKey": False, "free": True,
+                     "defaultModel": _free.COMPIWER_GLM_MODEL,
+                     "hint": "GLM 5.3 Flash, free from Compiwer AI with a daily limit. No key needed."}
 
 
 def supports_reasoning(provider: str, model: str) -> bool:
@@ -161,5 +168,6 @@ def provider_meta() -> list[dict[str, Any]]:
               for c in custom_providers()]
     built_in = ([COMPIWER_META] if _free.compiwer_relay_url() else []) \
         + ([COMPIWER_DEEPSEEK_META] if _free.compiwer_deepseek_relay_url() else []) \
+        + ([COMPIWER_GLM_META] if _free.compiwer_glm_relay_url() else []) \
         + ([FREE_META] if _free.free_relay_url() else [])
     return built_in + _agent_cli.meta() + PROVIDER_META + custom

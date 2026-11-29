@@ -375,12 +375,9 @@ export default function SettingsPanel({ onToast }: { onToast: (s: string) => voi
             ))}
           </select>
           {meta?.hint && <p className="hint">{meta.hint}</p>}
-          {(prov === 'compiwer-free' || prov === 'compiwer-deepseek') && (
-            <p className="hint">Powered by <a
-              href={prov === 'compiwer-free' ? 'https://100miliongrok.top' : 'https://100milionseek.top'}
-              target="_blank" rel="noreferrer">
-              {prov === 'compiwer-free' ? '100miliongrok' : '100milionseek'}
-            </a>.</p>
+          {(prov === 'compiwer-free' || prov === 'compiwer-deepseek' || prov === 'compiwer-glm') && (
+            <p className="hint">Powered by <a href="https://100miliongrok.top"
+              target="_blank" rel="noreferrer">100miliongrok</a>.</p>
           )}
           {needKey && (
             <>

@@ -87,7 +87,7 @@ The app looks for it at `COMPIWER_RELAY_URL` in `backend/mtrini/providers/free.p
 ## Compiwer Free · DeepSeek (a third relay, same code)
 
 `wrangler.compiwer-deepseek.toml` runs the code again as `compiwer-deepseek`: DeepSeek V4.1 Flash
-(`deepseek-v4.1-flash-free`). Powered by [100milionseek](https://100milionseek.top). The key gets 100M
+(`deepseek-v4.1-flash`). Powered by [100miliongrok](https://100miliongrok.top). The key gets 100M
 tokens a day, so with all prices at 1.00 the limits read as millions of tokens: 2M per install,
 5M per IP and 90M for everyone per day. This is Compiwer Free's second model; Grok 4.7 stays
 available through the relay above.
@@ -107,6 +107,12 @@ people who agreed to share them. `/health` reports how many keys are configured 
 Check `https://compiwer-deepseek.<your-subdomain>.workers.dev/health` shows `"configured": true`.
 Set that address as `COMPIWER_DEEPSEEK_RELAY_URL` in `backend/mtrini/providers/free.py` before
 building the app (or override it locally with `MTRINI_COMPIWER_DEEPSEEK_URL`).
+
+## Compiwer Free · GLM 5.3 Flash
+
+`wrangler.compiwer-glm.toml` runs the same code as `compiwer-glm`: GLM 5.3 Flash
+(`glm-5.3-flash`) from [100miliongrok](https://100miliongrok.top). Deploy it and set its
+`UPSTREAM_KEYS` secret the same way as the other relays.
 
 ## Change limits or prices
 

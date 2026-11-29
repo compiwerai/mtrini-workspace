@@ -1,0 +1,35 @@
+# Compiwer Free (third model): GLM 5.3 Flash through 100miliongrok (free, OpenAI-compatible).
+# Same code as the other relays; only these settings differ.
+# Deploy: npx wrangler deploy -c wrangler.compiwer-glm.toml
+# Key(s): put them in the secret UPSTREAM_KEYS, commas or new lines between them (see README.md).
+name = "compiwer-glm"
+main = "src/worker.js"
+compatibility_date = "2026-10-01"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "LimiterObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LimiterObject"]
+
+[vars]
+SERVICE = "compiwer-glm"
+UPSTREAM_URL = "https://100miliongrok.top/v1"
+MODEL = "glm-5.3-flash"
+OWNER = "compiwer"
+PRICE_INPUT_PER_M = "1.00"
+PRICE_CACHED_PER_M = "1.00"
+PRICE_OUTPUT_PER_M = "1.00"
+USER_DAILY_USD = "2"
+IP_DAILY_USD = "5"
+GLOBAL_DAILY_USD = "90"
+USER_RPM = "12"
+GLOBAL_RPM = "120"
+USER_CONCURRENCY = "2"
+GLOBAL_CONCURRENCY = "5"
+MAX_TOKENS = "16384"
+MAX_BODY_BYTES = "600000"
+UPGRADE_URL = ""
+UPGRADE_NAME = ""

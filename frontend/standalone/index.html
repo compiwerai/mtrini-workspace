@@ -196,7 +196,7 @@ async function send() {
     const res = await fetch(MODELS[s.model].url, {
       method:'POST', signal:abort.signal,
       headers:{ 'Content-Type':'application/json', 'x-mtrini-install':install },
-      body: JSON.stringify({ messages:msgs, model:s.model==='A'?'grok-4.7':'deepseek-v4.1-flash-free',
+      body: JSON.stringify({ messages:msgs, model:s.model==='A'?'grok-4.7':'deepseek-v4.1-flash',
         max_tokens:1600, temperature:Number(cfg.temp||0.3), stream:true })
     });
     if (!res.ok || !res.body) throw new Error('HTTP '+res.status);

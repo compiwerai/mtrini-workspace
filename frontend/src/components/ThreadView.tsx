@@ -304,7 +304,7 @@ export default function ThreadView({ messages, busy, status, pending, files, bra
     return () => { live = false; };
   }, [prov]); // eslint-disable-line
   useEffect(() => {
-    if (!['free', 'compiwer-free', 'compiwer-deepseek'].includes(prov)) { setUsage(null); return; }
+    if (!['free', 'compiwer-free', 'compiwer-deepseek', 'compiwer-glm'].includes(prov)) { setUsage(null); return; }
     let live = true;
     const load = () => api.usage(prov).then((u) => { if (live) setUsage(u.usage || null); }).catch(() => { if (live) setUsage(null); });
     load();
@@ -466,7 +466,13 @@ export default function ThreadView({ messages, busy, status, pending, files, bra
             )}
             {prov === 'compiwer-deepseek' && (
               <p className="hint freenote">
-                You're on Compiwer Free: DeepSeek V4.1 Flash, free from Compiwer AI. Powered by <a href="https://100milionseek.top" target="_blank" rel="noreferrer">100milionseek</a>.
+                You're on Compiwer Free: DeepSeek V4.1 Flash, free from Compiwer AI. Powered by <a href="https://100miliongrok.top" target="_blank" rel="noreferrer">100miliongrok</a>.
+                It has a daily limit; connect any provider in <a onClick={onGoSettings}>Settings</a> for more.
+              </p>
+            )}
+            {prov === 'compiwer-glm' && (
+              <p className="hint freenote">
+                You're on Compiwer Free: GLM 5.3 Flash, free from Compiwer AI. Powered by <a href="https://100miliongrok.top" target="_blank" rel="noreferrer">100miliongrok</a>.
                 It has a daily limit; connect any provider in <a onClick={onGoSettings}>Settings</a> for more.
               </p>
             )}
@@ -623,11 +629,10 @@ export default function ThreadView({ messages, busy, status, pending, files, bra
                     {usage.used}M / {usage.limit}M today
                   </span>
                 )}
-                {(prov === 'compiwer-free' || prov === 'compiwer-deepseek') && (
+                {(prov === 'compiwer-free' || prov === 'compiwer-deepseek' || prov === 'compiwer-glm') && (
                   <a className="hint" style={{ whiteSpace: 'nowrap', marginLeft: 6 }}
-                    href={prov === 'compiwer-free' ? 'https://100miliongrok.top' : 'https://100milionseek.top'}
-                    target="_blank" rel="noreferrer">
-                    Powered by {prov === 'compiwer-free' ? '100miliongrok' : '100milionseek'}
+                    href="https://100miliongrok.top" target="_blank" rel="noreferrer">
+                    Powered by 100miliongrok
                   </a>
                 )}
                 {(customModel || !current) && (
