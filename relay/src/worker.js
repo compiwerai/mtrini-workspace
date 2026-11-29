@@ -17,6 +17,10 @@ export class LimiterObject extends DurableObject {
   record(user, ip, cost) {
     return this.limiter.record(user, ip, cost);
   }
+
+  usage(user) {
+    return this.limiter.usage(user);
+  }
 }
 
 export default {

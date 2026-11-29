@@ -202,8 +202,7 @@ test("a relay with no upgrade link never mentions one", async () => {
 });
 
 test("each Compiwer relay reports its own name and model", async () => {
-  for (const [service, model] of [["compiwer-free", "grok-4.7"],
-    ["compiwer-deepseek", "deepseek-v4.1-flash"]]) {
+  for (const [service, model] of [["compiwer-deepseek", "deepseek-v4.1-flash-free"]]) {
     const env = { SERVICE: service, MODEL: model, OWNER: "compiwer", UPSTREAM_KEYS: "k" };
     const h = await (await handle(new Request("https://relay.test/health"), env, {})).json();
     assert.equal(h.ok, true);
@@ -216,7 +215,7 @@ test("each Compiwer relay reports its own name and model", async () => {
 });
 
 test("health reports this install's usage and the number of upstream keys", async () => {
-  const env = { SERVICE: "compiwer-deepseek", MODEL: "deepseek-v4.1-flash",
+  const env = { SERVICE: "compiwer-deepseek", MODEL: "deepseek-v4.1-flash-free",
     UPSTREAM_KEYS: "k1,k2", USER_DAILY_USD: "2", GLOBAL_DAILY_USD: "90" };
   const limiter = new Limiter(new MemStorage(), env);
   await limiter.record(USER, "1.2.3.4", 0.5);

@@ -50,9 +50,7 @@ Build it on Windows with `scripts\build-bots-exe.ps1`, then `iscc scripts\setup-
 
 - **Free, built in:** Qwen3.8 27B, sponsored by [Heabsy](https://heabsy.com). Daily limit;
   see `relay/` and PRIVACY.md.
-- **Compiwer Free · Grok 4.7:** powered by [100miliongrok](https://100miliongrok.top).
-- **Compiwer Free · DeepSeek V4.1 Flash:** powered by [100miliongrok](https://100miliongrok.top).
-- **Compiwer Free · GLM 5.3 Flash:** powered by [100miliongrok](https://100miliongrok.top).
+- **Compiwer Free · DeepSeek V4.1 Flash:** powered by [100milionseek](https://100milionseek.top).
 
 Both Compiwer Free models need no key; their daily allowance shows next to the model menu.
 - **The subscription you already pay for:** if you use **Claude Code**, **Codex CLI** or

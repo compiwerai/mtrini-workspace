@@ -66,7 +66,6 @@
     <div class="brand"><img src="logo.png" alt="" onerror="this.style.display='none'"><span>Mtrini</span></div>
     <div class="grow"></div>
     <select id="model" aria-label="Model">
-      <option value="A">Grok 4.7</option>
       <option value="B">DeepSeek V4.1 Flash</option>
     </select>
     <button class="icon-btn" id="sessionsBtn" title="Sessions">☰</button>
@@ -114,7 +113,6 @@
 
 <script>
 const MODELS = {
-  A: { name:"Grok 4.7", url:"https://compiwer-free.roblox-event-bot-worker.workers.dev/v1/chat/completions" },
   B: { name:"DeepSeek V4.1 Flash", url:"https://compiwer-deepseek.roblox-event-bot-worker.workers.dev/v1/chat/completions" },
 };
 const $ = id => document.getElementById(id);
@@ -196,7 +194,7 @@ async function send() {
     const res = await fetch(MODELS[s.model].url, {
       method:'POST', signal:abort.signal,
       headers:{ 'Content-Type':'application/json', 'x-mtrini-install':install },
-      body: JSON.stringify({ messages:msgs, model:s.model==='A'?'grok-4.7':'deepseek-v4.1-flash',
+      body: JSON.stringify({ messages:msgs, model:'deepseek-v4.1-flash-free',
         max_tokens:1600, temperature:Number(cfg.temp||0.3), stream:true })
     });
     if (!res.ok || !res.body) throw new Error('HTTP '+res.status);

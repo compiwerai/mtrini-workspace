@@ -3,7 +3,7 @@
 // imports, so the same logic runs in the Worker and in Node tests.
 //
 // One copy of this code runs per free model: "mtrini-free" (Qwen3.8 27B, sponsored by Heabsy,
-// wrangler.toml), "compiwer-free" (Grok 4.7, wrangler.compiwer.toml) and "compiwer-deepseek"
+// wrangler.toml) and "compiwer-deepseek"
 // (DeepSeek V4.1 Flash, wrangler.compiwer-deepseek.toml). Only the settings differ.
 // Keys come from the secret UPSTREAM_KEYS (one or more, separated by commas or
 // new lines) or, for the first relay, HEABSY_KEY.
@@ -225,11 +225,16 @@ async function route(request, env, deps) {
     if (/^[0-9a-f]{32}$/.test(install) && deps.limiter?.usage) {
       try { usage = await deps.limiter.usage(install); } catch { /* no stored usage yet */ }
     }
+    // Public day total: proof that the free tokens are being put to work.
+    let tokensToday = 0;
+    if (deps.limiter?.usage) {
+      try { tokensToday = (await deps.limiter.usage("00000000000000000000000000000000")).total; } catch { /* nothing yet */ }
+    }
     // Prices are 1.00 per million tokens on the free relays, so these limits read as millions of tokens.
     return json({ ok: true, service: cfg.SERVICE, model: cfg.MODEL,
       configured: keysOf(env).length > 0, keys: keysOf(env).length,
       limits: { userDaily: num(cfg.USER_DAILY_USD), globalDaily: num(cfg.GLOBAL_DAILY_USD) },
-      usage });
+      usage, tokensToday });
   }
   if (request.method === "GET" && path === "/v1/models") {
     return json({ object: "list", data: [{ id: cfg.MODEL, object: "model", owned_by: cfg.OWNER }] });

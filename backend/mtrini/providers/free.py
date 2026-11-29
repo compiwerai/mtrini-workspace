@@ -1,8 +1,7 @@
 """Heabsy (bring your own key) and the built-in free models, both through Compiwer relays.
 
 - "free": Qwen3.8 27B, sponsored by Heabsy (relay mtrini-free).
-- "compiwer-free": Compiwer Free, Grok 4.7 from 100miliongrok (relay compiwer-free).
-- "compiwer-deepseek": Compiwer Free, DeepSeek V4.1 Flash from 100miliongrok (relay compiwer-deepseek).
+- "compiwer-deepseek": Compiwer Free, DeepSeek V4.1 Flash from 100milionseek (relay compiwer-deepseek).
 
 Neither needs a key: requests go to a Compiwer relay, which holds the upstream key(s) and
 applies daily limits. The app sends an anonymous install id (a random number made on first
@@ -31,33 +30,17 @@ FREE_MODEL = "qwen38"
 FREE_LABEL = "Free · Heabsy"
 
 
-COMPIWER_RELAY_URL = "https://compiwer-free.roblox-event-bot-worker.workers.dev"
-COMPIWER_MODEL = "grok-4.7"
-COMPIWER_LABEL = "Compiwer Free"
-
 COMPIWER_DEEPSEEK_RELAY_URL = "https://compiwer-deepseek.roblox-event-bot-worker.workers.dev"
-COMPIWER_DEEPSEEK_MODEL = "deepseek-v4.1-flash"
+COMPIWER_DEEPSEEK_MODEL = "deepseek-v4.1-flash-free"
 COMPIWER_DEEPSEEK_LABEL = "Compiwer Free · DeepSeek"
-
-COMPIWER_GLM_RELAY_URL = "https://compiwer-glm.roblox-event-bot-worker.workers.dev"
-COMPIWER_GLM_MODEL = "glm-5.3-flash"
-COMPIWER_GLM_LABEL = "Compiwer Free · GLM"
 
 
 def free_relay_url() -> str:
     return (os.environ.get("MTRINI_FREE_URL") or FREE_RELAY_URL).rstrip("/")
 
 
-def compiwer_relay_url() -> str:
-    return (os.environ.get("MTRINI_COMPIWER_FREE_URL") or COMPIWER_RELAY_URL).rstrip("/")
-
-
 def compiwer_deepseek_relay_url() -> str:
     return (os.environ.get("MTRINI_COMPIWER_DEEPSEEK_URL") or COMPIWER_DEEPSEEK_RELAY_URL).rstrip("/")
-
-
-def compiwer_glm_relay_url() -> str:
-    return (os.environ.get("MTRINI_COMPIWER_GLM_URL") or COMPIWER_GLM_RELAY_URL).rstrip("/")
 
 
 def install_id() -> str:
@@ -150,19 +133,8 @@ class FreeProvider(OpenAICompatibleProvider):
                           contextLength=self.CONTEXT, capabilities={"text": True, "tools": True, "streaming": True})]
 
 
-class CompiwerFreeProvider(FreeProvider):
-    """Compiwer Free: Grok 4.7, free from Compiwer AI through its own relay (upstream: 100miliongrok)."""
-    name = "compiwer-free"
-    MODEL, MODEL_LABEL, CONTEXT = COMPIWER_MODEL, "Grok 4.7", 500000
-    UPGRADE = ""
-
-    @staticmethod
-    def relay() -> str:
-        return compiwer_relay_url()
-
-
 class CompiwerDeepSeekProvider(FreeProvider):
-    """Compiwer Free: DeepSeek V4.1 Flash, through its own relay (upstream: 100miliongrok)."""
+    """Compiwer Free: DeepSeek V4.1 Flash, through its own relay (upstream: 100milionseek)."""
     name = "compiwer-deepseek"
     MODEL, MODEL_LABEL, CONTEXT = COMPIWER_DEEPSEEK_MODEL, "DeepSeek V4.1 Flash", 131072
     UPGRADE = ""
@@ -171,24 +143,3 @@ class CompiwerDeepSeekProvider(FreeProvider):
     def relay() -> str:
         return compiwer_deepseek_relay_url()
 
-
-class CompiwerGlmProvider(FreeProvider):
-    """Compiwer Free: GLM 5.3 Flash, through its own relay (upstream: 100miliongrok)."""
-    name = "compiwer-glm"
-    MODEL, MODEL_LABEL, CONTEXT = COMPIWER_GLM_MODEL, "GLM 5.3 Flash", 131072
-    UPGRADE = ""
-
-    @staticmethod
-    def relay() -> str:
-        return compiwer_glm_relay_url()
-
-
-def _relay_message(r: httpx.Response, upgrade: str = "") -> str:
-    try:
-        r.read()
-        msg = r.json().get("error", {}).get("message", "")
-    except Exception:
-        msg = ""
-    if r.status_code == 429:
-        return msg or ("You've used today's free model allowance. It resets at midnight UTC." + upgrade)
-    return f"Free model unavailable ({r.status_code}). {msg}".strip()
