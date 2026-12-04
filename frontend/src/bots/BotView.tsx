@@ -48,7 +48,12 @@ export function BotView({ bot, subscribe, hasBrowser, onChanged, onDeleted, noti
         ))}
       </nav>
       <div className="pane">
-        {tab === 'chat' ? <Chat bot={bot} subscribe={subscribe} notify={notify} firstRun={firstRun?.bot === bot.id ? firstRun : null} onFirstRun={onFirstRun} /> : null}
+        {tab === 'chat' ? (
+          <div className="chatwrap">
+            <Chat bot={bot} subscribe={subscribe} notify={notify} firstRun={firstRun?.bot === bot.id ? firstRun : null} onFirstRun={onFirstRun} />
+            <BotSide bot={bot} subscribe={subscribe} onRoutines={() => setTab('routines')} />
+          </div>
+        ) : null}
         {tab === 'routines' ? <Routines bot={bot} notify={notify} onChanged={onChanged} /> : null}
         {tab === 'memory' ? <Memory bot={bot} notify={notify} /> : null}
         {tab === 'files' ? <Files bot={bot} /> : null}
@@ -153,13 +158,45 @@ function Chat({ bot, subscribe, notify, firstRun, onFirstRun }: {
   );
 }
 
+// Beside the chat: who the bot is, what it is doing, and the work it does on its own.
+function BotSide({ bot, subscribe, onRoutines }: { bot: Bot; subscribe: Subscribe; onRoutines: () => void }) {
+  const [items, setItems] = useState<Routine[]>([]);
+  const load = useCallback(() => { api.routines(bot.id).then((r) => setItems(r.routines || [])).catch(() => {}); }, [bot.id]);
+  useEffect(load, [load]);
+  useEffect(() => subscribe((ev) => { if ('bot' in ev && ev.bot === bot.id && ev.type === 'state' && ev.status === 'idle') load(); }), [subscribe, bot.id, load]);
+  const working = bot.state.status === 'working' || bot.state.status === 'queued';
+  return (
+    <aside className="botside" aria-label={`About ${bot.name}`}>
+      <div className="who">
+        <Avatar bot={bot} size="lg" status={bot.state.status} />
+        <b>{bot.name}</b>
+        <small>{bot.role || 'Assistant'}</small>
+        <span className={`doing ${working ? 'working' : bot.state.status === 'waiting' ? 'waiting' : ''}`}>
+          {bot.paused ? 'Paused' : working ? bot.state.label || 'Working' : bot.state.status === 'waiting' ? 'Waiting for your yes' : 'Ready'}
+        </span>
+      </div>
+      <div className="sidehead"><span>Routines</span><button className="linkbtn" onClick={onRoutines}>{items.length ? 'Manage' : 'Add one'}</button></div>
+      {items.length === 0 ? <p className="hint">Nothing on a schedule yet.</p> : (
+        <ul className="routinelist">
+          {items.map((r) => (
+            <li key={r.id} className={r.enabled ? 'on' : ''}>
+              <Icon name={r.enabled ? 'check' : 'pause'} />
+              <span><b>{r.title}</b><small>{r.enabled ? r.when : 'Off'}</small></span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </aside>
+  );
+}
+
 const BLANK: Partial<Routine> = { title: '', prompt: '', kind: 'daily', time: '09:00', minutes: 60, days: [0, 1, 2, 3, 4], enabled: true };
 
 function Routines({ bot, notify, onChanged }: { bot: Bot; notify: (t: string, bad?: boolean) => void; onChanged: () => void }) {
   const [items, setItems] = useState<Routine[]>([]);
   const [edit, setEdit] = useState<Partial<Routine> | null>(null);
   const [err, setErr] = useState('');
-  const load = useCallback(() => { api.routines(bot.id).then((r) => setItems(r.routines)).catch(() => {}); }, [bot.id]);
+  const load = useCallback(() => { api.routines(bot.id).then((r) => setItems(r.routines || [])).catch(() => {}); }, [bot.id]);
   useEffect(load, [load]);
 
   const save = async () => {

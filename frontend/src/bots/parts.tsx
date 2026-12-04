@@ -36,7 +36,7 @@ export function Icon({ name }: { name: keyof typeof PATHS | string }) {
 // A bot's face: its pixel mascot on a dark tile, like the camel in the Mtrini logo.
 export function Avatar({ bot, size, status }: { bot: Pick<Bot, 'name' | 'color'> & { mascot?: string; paused?: boolean }; size?: 'lg' | 'md'; status?: string }) {
   return (
-    <span className={`avatar ${size || ''}`} aria-hidden="true">
+    <span className={`avatar ${size || ''} ${status && !bot.paused ? `is-${status}` : ''}`} aria-hidden="true">
       <svg viewBox="0 0 14 14" shapeRendering="crispEdges">
         {cells(bot.mascot || 'camel', bot.color, bot.paused).map(([x, y, fill]) => <rect key={`${x}-${y}`} x={x + 1} y={y + 1} width="1" height="1" fill={fill} />)}
       </svg>

@@ -55,7 +55,7 @@ describe('Home', () => {
   it('opens on Home, with your bots, their latest report, and bots to add', async () => {
     render(<BotsApp />);
     expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy();
-    expect(await screen.findByText('3 new AI stories')).toBeTruthy();
+    expect(await screen.findAllByText('3 new AI stories')).toHaveLength(2);  // on its card, and in the sidebar
     expect(screen.getByLabelText('2 unread')).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Add Bazaar' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add Atlas' })).toBeNull();  // already yours
@@ -87,13 +87,9 @@ describe('Home', () => {
     expect(calls.some((c) => c.url.endsWith('/message'))).toBe(false);
   });
 
-  it('searches bots and ready-made bots, with Ctrl+K from anywhere', async () => {
+  it('searches bots and ready-made bots on Home', async () => {
     render(<BotsApp />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Quill' }));
-    await screen.findByLabelText('Message Quill');
-    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const find = await screen.findByLabelText('Search bots');
-    await waitFor(() => expect(document.activeElement).toBe(find));
     fireEvent.change(find, { target: { value: 'price' } });
     expect(await screen.findByText('0 found')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add Bazaar' })).toBeTruthy();
@@ -101,6 +97,23 @@ describe('Home', () => {
     expect(await screen.findByText('1 found')).toBeTruthy();
     fireEvent.keyDown(find, { key: 'Enter' });
     expect(await screen.findByLabelText('Message Scout')).toBeTruthy();
+  });
+
+  it('lists bots with their latest news, and Ctrl+K finds one from anywhere', async () => {
+    render(<BotsApp />);
+    const row = await screen.findByRole('button', { name: 'Scout' });
+    await waitFor(() => expect(row.textContent).toContain('3 new AI stories'));
+    expect(row.className).toContain('fresh');
+    fireEvent.click(screen.getByRole('button', { name: 'Quill' }));
+    await screen.findByLabelText('Message Quill');
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const find = screen.getByLabelText('Find a bot');
+    expect(document.activeElement).toBe(find);
+    fireEvent.change(find, { target: { value: 'chief' } });
+    expect(screen.queryByRole('button', { name: 'Scout' })).toBeNull();
+    fireEvent.keyDown(find, { key: 'Enter' });
+    expect(await screen.findByLabelText('Message Atlas')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Scout' })).toBeTruthy();  // the list is whole again
   });
 
   it('adds a ready-made bot in one click and opens it', async () => {

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ago, api, listen, type Background, type Bot, type BotEvent, type FirstRun, type InboxItem, type Telegram, type Template } from './api';
 import { BotView, MascotPicker, ModelPicker } from './BotView';
 import { Avatar, Dialog, Icon, Rich } from './parts';
-import { Home } from './Home';
+import { Home, matches } from './Home';
 import { ImportRecipe, ShareCard } from './Share';
 
 type View = { kind: 'home' } | { kind: 'inbox' } | { kind: 'bot'; id: string };
@@ -17,6 +17,8 @@ export default function BotsApp() {
   const [items, setItems] = useState<InboxItem[]>([]);
   const [view, setView] = useState<View>({ kind: 'home' });
   const search = useRef<HTMLInputElement>(null);
+  const find = useRef<HTMLInputElement>(null);
+  const [filter, setFilter] = useState('');
   // Live events go to whoever subscribed, one by one. (Keeping only "the latest event" in state loses
   // all but the last when several arrive together.)
   const subs = useRef(new Set<(ev: BotEvent) => void>());
@@ -67,8 +69,8 @@ export default function BotsApp() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setView({ kind: 'home' });
-        window.setTimeout(() => search.current?.focus());
+        find.current?.focus();
+        find.current?.select();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -77,6 +79,10 @@ export default function BotsApp() {
 
   const unread = items.filter((i) => !i.read).length;
   const current = view.kind === 'bot' ? bots.find((b) => b.id === view.id) : undefined;
+  // Each bot's latest news, for the roster: what needs you, what it is doing, or what it last reported.
+  const latest: Record<string, InboxItem> = {};
+  for (const i of items) if (!latest[i.bot] && !(i.kind === 'approval' && i.state !== 'pending')) latest[i.bot] = i;
+  const roster = bots.filter((b) => !filter || matches(filter, b.name, b.role, b.instructions));
   useEffect(() => { document.title = unread ? `(${unread}) Mtrini Bots` : 'Mtrini Bots'; }, [unread]);
 
   return (
@@ -89,20 +95,34 @@ export default function BotsApp() {
         <button className={`navrow ${view.kind === 'inbox' ? 'on' : ''}`} title="Inbox" onClick={() => setView({ kind: 'inbox' })}>
           <Icon name="inbox" /><span className="grow">Inbox</span>{unread ? <span className="count" aria-label={`${unread} unread`}>{unread}</span> : null}
         </button>
-        <div className="sec"><span>Bots</span><button aria-label="New bot" title="New bot" onClick={() => setCreating(true)}><Icon name="plus" /></button></div>
+        <div className="sidefind">
+          <Icon name="search" />
+          <input ref={find} type="search" value={filter} placeholder="Search" aria-label="Find a bot" onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') { setFilter(''); e.currentTarget.blur(); }
+              if (e.key === 'Enter' && roster[0]) { setView({ kind: 'bot', id: roster[0].id }); setFilter(''); e.currentTarget.blur(); }
+            }} />
+          <button aria-label="New bot" title="New bot" onClick={() => setCreating(true)}><Icon name="plus" /></button>
+        </div>
         <div className="botlist">
-          {bots.map((b) => {
+          {roster.map((b) => {
             const busy = b.state.status === 'working' || b.state.status === 'queued';
+            const news = latest[b.id];
+            const line = b.waiting ? 'Needs your yes.' : busy ? (b.state.label || 'Working') : b.paused ? 'Paused'
+              : news ? news.title : b.role || 'Ready';
+            const when = busy || b.waiting ? b.state.since : news?.ts;
             return (
-              <button key={b.id} className={`navrow ${view.kind === 'bot' && view.id === b.id ? 'on' : ''}`} title={`${b.name}${b.role ? ` · ${b.role}` : ''}`}
-                onClick={() => setView({ kind: 'bot', id: b.id })}>
+              <button key={b.id} aria-label={b.name} className={`rosterrow ${view.kind === 'bot' && view.id === b.id ? 'on' : ''} ${news && !news.read ? 'fresh' : ''}`}
+                title={busy ? b.state.label || 'Working' : `${b.name}${b.role ? ` · ${b.role}` : ''}`} onClick={() => setView({ kind: 'bot', id: b.id })}>
                 <Avatar bot={b} status={b.state.status} />
-                <span className="grow">{b.name}</span>
-                {b.waiting ? <span className="count warn" title="Waiting for your approval">{b.waiting}</span>
-                  : <span className="mono">{b.paused ? 'paused' : busy ? 'working' : ''}</span>}
+                <span className="t">
+                  <span className="top"><b>{b.name}</b>{when ? <time>{ago(when)}</time> : null}</span>
+                  <small className={busy ? 'working' : b.waiting ? 'waiting' : ''}>{line}</small>
+                </span>
               </button>
             );
           })}
+          {filter && roster.length === 0 ? <p className="blank">No bot matches "{filter}".</p> : null}
         </div>
         <div className="sidefoot">
           <button className="navrow" title="Always on" aria-label="Always on" onClick={() => { setShowBackground(true); api.background().then(setBackground).catch(() => {}); }}>
