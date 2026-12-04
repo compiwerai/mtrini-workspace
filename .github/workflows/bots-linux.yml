@@ -1,0 +1,35 @@
+name: bots-linux
+# Builds Mtrini Bots for Linux (.tar.gz, .deb, AppImage) on GitHub's machines.
+# Runs on Bots release tags (bots-v0.2.0) and on demand; on a tag it attaches the files to that release.
+# Mtrini Workspace has its own workflow (linux.yml, tags v*).
+on:
+  push:
+    tags: ['bots-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Build and package
+        run: bash scripts/build-bots-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mtrini-bots-linux
+          path: installer/*
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/bots-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
+            gh release create "${GITHUB_REF_NAME}" --title "Mtrini Bots ${GITHUB_REF_NAME#bots-v}" --notes "Mtrini Bots ${GITHUB_REF_NAME#bots-v}."
+          gh release upload "${GITHUB_REF_NAME}" installer/* --clobber

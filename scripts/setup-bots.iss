@@ -1,7 +1,7 @@
 ; Mtrini Bots — Windows installer (compile with Inno Setup 6: iscc scripts\setup-bots.iss)
 ; A separate app from Mtrini Workspace: its own folder, shortcuts and uninstaller.
 #define MyAppName "Mtrini Bots"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "Compiwer AI"
 #define MyAppExeName "MtriniBots.exe"
 
