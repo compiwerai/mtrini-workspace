@@ -38,12 +38,14 @@ function mockApi() {
     if (url.endsWith('/conversation')) return ok({ messages: state.conversation, state: { status: 'idle', label: '', since: 0 }, busy: false });
     if (url.endsWith('/message')) return ok({ ok: true });
     if (url.endsWith('/resolve')) { state.inbox = state.inbox.map((i) => (i.kind === 'approval' ? { ...i, state: 'approved', read: true } : i)); return ok({}); }
+    if (url.endsWith('/rules')) return ok({ rules: ['execute_command:git status', 'mcp__github__create_issue'] });
+    if (url.endsWith('/rules/remove')) return ok({ rules: ['mcp__github__create_issue'] });
     if (url.endsWith('/routines')) return ok({ routines: [{ id: 'r1', title: 'What\'s new', prompt: 'x', kind: 'daily', time: '09:00', enabled: true, when: 'Every day at 09:00', nextRun: Date.now() / 1000 + 7200 }] });
     return ok({});
   }));
 }
 
-beforeEach(() => { state = { bots: [], inbox: [], conversation: [] }; mockApi(); });
+beforeEach(() => { localStorage.clear(); state = { bots: [], inbox: [], conversation: [] }; mockApi(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Mtrini Bots', () => {
@@ -140,6 +142,49 @@ describe('Mtrini Bots', () => {
     await waitFor(() => expect(keep.getAttribute('aria-checked')).toBe('true'));
     expect(calls.find((c) => c.url === '/api/bots/background' && c.method === 'POST')?.body).toEqual({ keepRunning: true });
     expect(screen.queryByRole('button', { name: 'Stop bots and quit' })).toBeNull();
+  });
+
+  it('finds a setting by searching, and every choice shows at once', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Settings/ }));
+    fireEvent.change(await screen.findByLabelText('Search settings'), { target: { value: 'bubbles' } });
+    expect(screen.queryByRole('button', { name: 'Notifications' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Plain' }));
+    expect(document.documentElement.dataset.bubbles).toBe('plain');
+    fireEvent.change(screen.getByLabelText('Search settings'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'General' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
+    expect(document.documentElement.dataset.density).toBe('compact');
+    expect(JSON.parse(localStorage.getItem('bots.prefs')!)).toMatchObject({ bubbles: 'plain', density: 'compact' });
+    fireEvent.click(screen.getByRole('button', { name: 'Bots' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Thorough' }));
+    expect(screen.getByText('Up to 30 steps, thinks harder')).toBeTruthy();
+  });
+
+  it('shows what a bot may do without asking, and takes it back', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    expect(await screen.findByText('Run "git status"')).toBeTruthy();
+    expect(screen.getByText('github: create issue')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop allowing Run "git status"' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout/rules/remove')?.body).toEqual({ rule: 'execute_command:git status' }));
+    await waitFor(() => expect(screen.queryByText('Run "git status"')).toBeNull());
+    fireEvent.click(screen.getByRole('switch', { name: 'Notifications from Scout' }));
+    expect(JSON.parse(localStorage.getItem('bots.prefs')!).muted).toEqual(['scout']);
+  });
+
+  it('sets the effort of a bot in Edit bot', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Scout' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit bot' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Deep' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout' && c.method === 'PATCH')?.body).toMatchObject({ effort: 'xhigh' }));
   });
 
   it('renders bot text safely', () => {

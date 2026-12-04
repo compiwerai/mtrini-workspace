@@ -6,9 +6,10 @@ import { Home, matches } from './Home';
 import { ImportRecipe, ShareCard } from './Share';
 import { shapeKey } from './mascots';
 import { ConnectorsPane } from './Connectors';
+import { chime, DEFAULTS, EFFORTS, loadPrefs, PrefsContext, type Prefs } from './prefs';
 
 type View = { kind: 'home' } | { kind: 'inbox' } | { kind: 'bot'; id: string };
-type Pane = 'general' | 'connectors' | 'bots' | 'always' | 'telegram' | 'about';
+type Pane = 'general' | 'chat' | 'notifications' | 'sidebar' | 'bots' | 'connectors' | 'always' | 'telegram' | 'keyboard' | 'about';
 const waiting = (i: InboxItem) => i.kind === 'approval' && i.state === 'pending';
 const CREW: [string, string, string][] = [['Atlas', '#4f8df7', 'dune'], ['Scout', '#f0892b', 'arch'], ['Sentinel', '#14b8a6', 'moon'],
   ['Quill', '#8b5cf6', 'leaf'], ['Bazaar', '#e5484d', 'diamond'], ['Sage', '#f5a524', 'shield'], ['Herald', '#ec4899', 'bell'], ['Patch', '#8d5a3c', 'zellige']];
@@ -60,6 +61,15 @@ export default function BotsApp() {
   const [deleting, setDeleting] = useState<Bot | null>(null);
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   const toastTimer = useRef<number>();
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  const setPref = useCallback((patch: Partial<Prefs>) => setPrefs((p) => {
+    const next = { ...p, ...patch };
+    try { localStorage.setItem('bots.prefs', JSON.stringify(next)); } catch { /* private mode */ }
+    return next;
+  }), []);
+  // The live stream handler is set up once; it reads the latest prefs, view and bots from here.
+  const live = useRef({ prefs, view, bots });
+  live.current = { prefs, view, bots };
 
   const notify = useCallback((text: string, bad?: boolean) => {
     setToast({ text, bad });
@@ -67,6 +77,28 @@ export default function BotsApp() {
     toastTimer.current = window.setTimeout(() => setToast(null), bad ? 7000 : 4000);
   }, []);
   const loadBots = useCallback(() => api.bots().then((r) => { setBots(r.bots); setHasBrowser(r.browser); setLoaded(true); }).catch(() => setLoaded(true)), []);
+  // Tell you about what happened while you were looking elsewhere: a desktop notification, and a chime if you want one.
+  const ping = (ev: BotEvent) => {
+    const { prefs: p, view: v, bots: all } = live.current;
+    const away = typeof document !== 'undefined' && (document.hidden || !document.hasFocus?.());
+    let bot = '', title = '', body = '';
+    if (ev.type === 'inbox' && !ev.item.quiet) {
+      const ask = ev.item.kind === 'approval' && ev.item.state === 'pending';
+      if (ask ? !p.notifyApprovals : !p.notifyReports) return;
+      bot = ev.item.bot; title = ask ? `${ev.item.botName || ev.botName} needs your yes` : `${ev.item.botName || ev.botName}: ${ev.item.title}`;
+      body = ask ? ev.item.title : ev.item.body.replace(/[#*`]+/g, '').slice(0, 140);
+    } else if (ev.type === 'message' && ev.message.role === 'assistant' && !ev.message.routine && p.notifyReplies) {
+      if (!away && v.kind === 'bot' && v.id === ev.bot) return;  // you are already reading it
+      bot = ev.bot; title = `${all.find((b) => b.id === ev.bot)?.name || 'Your bot'} replied`; body = ev.message.content.replace(/[#*`]+/g, '').slice(0, 140);
+    } else return;
+    if (p.muted.includes(bot)) return;
+    if (p.sound) chime();
+    if (!away || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      const n = new Notification(title, { body, tag: `${bot}:${title}`, icon: '/bots.png' });
+      n.onclick = () => { window.focus(); setView({ kind: 'bot', id: bot }); n.close(); };
+    } catch { /* this browser will not show one */ }
+  };
   const loadInbox = useCallback(() => api.inbox().then((r) => setItems(r.items)).catch(() => {}), []);
 
   useEffect(() => {
@@ -86,6 +118,7 @@ export default function BotsApp() {
       if (ev.type === 'bots' || ev.type === 'hello') loadBots();
       if (ev.type === 'state') setBots((all) => all.map((b) => (b.id === ev.bot ? { ...b, state: { status: ev.status, label: ev.label, since: ev.since } } : b)));
       if (ev.type === 'inbox') { loadInbox(); loadBots(); }
+      ping(ev);
     });
     const poll = window.setInterval(() => { loadBots(); loadInbox(); }, 30000);  // a safety net if the live stream drops
     return () => { close(); window.clearInterval(poll); };
@@ -100,6 +133,10 @@ export default function BotsApp() {
     return () => media?.removeEventListener?.('change', apply);
   }, [theme]);
   useEffect(() => { document.documentElement.dataset.accent = accent; }, [accent]);
+  useEffect(() => {
+    const d = document.documentElement.dataset;
+    d.font = prefs.font; d.density = prefs.density; d.width = prefs.width; d.motion = prefs.motion; d.bubbles = prefs.bubbles;
+  }, [prefs.font, prefs.density, prefs.width, prefs.motion, prefs.bubbles]);
 
   const unread = items.filter((i) => !i.read).length;
   const current = view.kind === 'bot' ? bots.find((b) => b.id === view.id) : undefined;
@@ -107,11 +144,14 @@ export default function BotsApp() {
   const latest: Record<string, InboxItem> = {};
   for (const i of items) if (!latest[i.bot] && !(i.kind === 'approval' && i.state !== 'pending')) latest[i.bot] = i;
   const found = bots.filter((b) => !filter || matches(filter, b.name, b.role, b.instructions));
-  const order = (list: Bot[]) => [...list.filter((b) => pinned.includes(b.id)), ...list.filter((b) => !pinned.includes(b.id))];
+  const recent = (b: Bot) => Math.max(latest[b.id]?.ts || 0, b.state.since || 0, b.created || 0);
+  const sorted = (list: Bot[]) => (prefs.sort === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name))
+    : prefs.sort === 'recent' ? [...list].sort((a, b) => recent(b) - recent(a)) : list);
+  const order = (list: Bot[]) => { const l = sorted(list); return [...l.filter((b) => pinned.includes(b.id)), ...l.filter((b) => !pinned.includes(b.id))]; };
   const roster = order(found.filter((b) => filter || !hidden.includes(b.id)));
   const tucked = filter ? [] : order(found.filter((b) => hidden.includes(b.id)));
   const open = (id: string) => setView({ kind: 'bot', id });
-  useEffect(() => { document.title = unread ? `(${unread}) Mtrini Bots` : 'Mtrini Bots'; }, [unread]);
+  useEffect(() => { document.title = unread && prefs.titleCount ? `(${unread}) Mtrini Bots` : 'Mtrini Bots'; }, [unread, prefs.titleCount]);
 
   // Ctrl+K search, Ctrl+N new bot, Ctrl+1 to 9 a bot, Ctrl+, settings. (Cmd on a Mac.)
   const keys = useRef({ roster, open });
@@ -123,6 +163,7 @@ export default function BotsApp() {
       if (k === 'k') { e.preventDefault(); find.current?.focus(); find.current?.select(); }
       else if (k === 'n') { e.preventDefault(); setCreating(true); }
       else if (k === ',') { e.preventDefault(); setSettings('general'); }
+      else if (k === 'i' && !e.shiftKey) { e.preventDefault(); setView({ kind: 'inbox' }); }
       else if (/^[1-9]$/.test(k)) { const b = keys.current.roster[Number(k) - 1]; if (b) { e.preventDefault(); keys.current.open(b.id); } }
     };
     window.addEventListener('keydown', onKey);
@@ -132,22 +173,28 @@ export default function BotsApp() {
   const row = (b: Bot) => {
     const busy = b.state.status === 'working' || b.state.status === 'queued';
     const news = latest[b.id];
-    const line = b.waiting ? 'Needs attention' : busy ? (b.state.label || 'Working') : b.paused ? 'Paused' : news ? news.title : b.role || 'Ready';
+    const line = b.waiting ? 'Needs attention' : busy ? (b.state.label || 'Working') : b.paused ? 'Paused' : news && prefs.news ? news.title : b.role || 'Ready';
     const when = busy || b.waiting ? b.state.since : news?.ts;
     return (
       <button key={b.id} aria-label={b.name} className={`rosterrow ${view.kind === 'bot' && view.id === b.id ? 'on' : ''} ${news && !news.read ? 'fresh' : ''}`}
         title={doing(b)} onClick={() => open(b.id)} onContextMenu={(e) => { e.preventDefault(); setMenu({ bot: b, x: e.clientX, y: e.clientY }); }}>
         <Avatar bot={b} status={b.state.status} />
         <span className="t">
-          <span className="top"><b>{b.name}</b>{pinned.includes(b.id) ? <span className="pinned" aria-label="Pinned"><Icon name="pin" /></span> : null}{when ? <time>{ago(when)}</time> : null}</span>
+          <span className="top"><b>{b.name}</b>{pinned.includes(b.id) ? <span className="pinned" aria-label="Pinned"><Icon name="pin" /></span> : null}{when && prefs.sideTime ? <time>{ago(when)}</time> : null}{prefs.muted.includes(b.id) ? <span className="pinned" aria-label="Muted"><Icon name="bellOff" /></span> : null}</span>
           <small className={busy ? 'working' : b.waiting ? 'waiting' : ''}>{line}</small>
         </span>
       </button>
     );
   };
+  const removeBot = async (b: Bot) => {
+    try { await api.remove(b.id); notify('Bot deleted'); if (view.kind === 'bot' && view.id === b.id) setView({ kind: 'home' }); }
+    catch (e: any) { notify(e.message, true); }
+    setDeleting(null); loadBots(); loadInbox();
+  };
   const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
   return (
+    <PrefsContext.Provider value={{ prefs, set: setPref }}>
     <div className="app" style={current ? { ['--bot' as string]: current.color, ['--bot-ink' as string]: ink(current.color) } : undefined}>
       <aside className="side">
         <div className="sidetop">
@@ -204,16 +251,13 @@ export default function BotsApp() {
           { label: 'Rename bot', icon: 'edit', onClick: () => setRenaming(menu.bot) },
           { label: pinned.includes(menu.bot.id) ? 'Unpin' : 'Pin to top', icon: 'pin', onClick: () => setPinned(toggle(pinned, menu.bot.id)) },
           { label: hidden.includes(menu.bot.id) ? 'Show in sidebar' : 'Hide from sidebar', icon: 'hide', onClick: () => setHidden(toggle(hidden, menu.bot.id)) },
-          { label: 'Delete', icon: 'trash', danger: true, onClick: () => setDeleting(menu.bot) },
+          { label: prefs.muted.includes(menu.bot.id) ? 'Unmute' : 'Mute notifications', icon: 'bellOff', onClick: () => setPref({ muted: toggle(prefs.muted, menu.bot.id) }) },
+          { label: 'Delete', icon: 'trash', danger: true, onClick: () => (prefs.confirmDelete ? setDeleting(menu.bot) : removeBot(menu.bot)) },
         ]} />
       ) : null}
       {renaming ? <Rename bot={renaming} onClose={() => setRenaming(null)} onDone={() => { setRenaming(null); loadBots(); }} /> : null}
-      {deleting ? <DeleteBot bot={deleting} onClose={() => setDeleting(null)} onDelete={async () => {
-        try { await api.remove(deleting.id); notify('Bot deleted'); if (view.kind === 'bot' && view.id === deleting.id) setView({ kind: 'home' }); }
-        catch (e: any) { notify(e.message, true); }
-        setDeleting(null); loadBots(); loadInbox();
-      }} /> : null}
-      {creating ? <NewBot model={defaultModel} onClose={() => setCreating(false)} onImport={() => { setCreating(false); setImporting(true); }}
+      {deleting ? <DeleteBot bot={deleting} onClose={() => setDeleting(null)} onDelete={() => removeBot(deleting)} /> : null}
+      {creating ? <NewBot model={defaultModel} effort={prefs.defaultEffort} onClose={() => setCreating(false)} onImport={() => { setCreating(false); setImporting(true); }}
         onCreated={(b) => { setCreating(false); loadBots().then(() => open(b.id)); }} /> : null}
       {importing ? <ImportRecipe onClose={() => setImporting(false)}
         onImported={(b) => { setImporting(false); notify(`${b.name} is ready. Its routines are off until you switch them on.`); loadBots().then(() => open(b.id)); }} /> : null}
@@ -221,45 +265,75 @@ export default function BotsApp() {
         <SettingsDialog pane={settings} setPane={setSettings} onClose={() => setSettings(null)}>
           {settings === 'general' ? (
             <>
-              <h3>Appearance</h3>
-              <div className="setting"><div className="grow"><b>Theme</b></div>
-                <select aria-label="Theme" value={theme} onChange={(e) => setTheme(e.target.value as typeof theme)}>
-                  <option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option>
-                </select></div>
-              <div className="setting"><div className="grow"><b>Accent</b><small>Buttons and your messages take the colour of the bot you are talking to.</small></div>
-                <select aria-label="Accent" value={accent} onChange={(e) => setAccent(e.target.value as typeof accent)}>
-                  <option value="bot">Bot colour</option><option value="black">Black</option>
-                </select></div>
-              <h3>Writing</h3>
-              <div className="setting"><div className="grow"><b>Enter sends</b><small>{enterSends ? 'Shift+Enter for a new line.' : 'Ctrl+Enter sends; Enter makes a new line.'}</small></div>
-                <button className={`switch ${enterSends ? 'on' : ''}`} role="switch" aria-checked={enterSends} aria-label="Enter sends" onClick={() => setEnterSends(!enterSends)} /></div>
-              <h3>Keys</h3>
-              <dl className="keys">
-                <dt><kbd>Ctrl K</kbd></dt><dd>Find a bot</dd><dt><kbd>Ctrl N</kbd></dt><dd>New bot</dd>
-                <dt><kbd>Ctrl 1</kbd>–<kbd>9</kbd></dt><dd>Open a bot from the sidebar</dd><dt><kbd>Ctrl ,</kbd></dt><dd>Settings</dd>
-              </dl>
+              <h3>Look</h3>
+              <Choice label="Theme" value={theme} onChange={setTheme} options={[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]} />
+              <Choice label="Accent" help="Buttons and your messages take the colour of the bot you are talking to, or stay black." value={accent} onChange={setAccent}
+                options={[['bot', 'Bot colour'], ['black', 'Black']]} />
+              <Choice label="Message text" value={prefs.font} onChange={(font) => setPref({ font })} options={[['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']]} />
+              <Choice label="Density" help="Compact fits more bots and messages on screen." value={prefs.density} onChange={(density) => setPref({ density })}
+                options={[['comfortable', 'Comfortable'], ['compact', 'Compact']]} />
+              <Choice label="Conversation width" value={prefs.width} onChange={(width) => setPref({ width })} options={[['narrow', 'Narrow'], ['normal', 'Normal'], ['wide', 'Wide']]} />
+              <Choice label="Motion" help="Calm keeps the faces blinking but stops the hopping. Still turns every animation off." value={prefs.motion}
+                onChange={(motion) => setPref({ motion })} options={[['full', 'Full'], ['calm', 'Calm'], ['still', 'Still']]} />
+              <h3>Start over</h3>
+              <div className="setting"><div className="grow"><b>Reset settings</b><small>Puts every setting on this page and the others back as they came. Your bots are not touched.</small></div>
+                <button className="btn" onClick={() => { setPref({ ...DEFAULTS }); setTheme('system'); setAccent('bot'); setEnterSends(true); notify('Settings reset'); }}>Reset</button></div>
             </>
-          ) : settings === 'connectors' ? <ConnectorsPane bots={bots} notify={notify} onTelegram={() => setSettings('telegram')} telegramOn={!!telegram?.paired} />
+          ) : settings === 'chat' ? (
+            <>
+              <h3>Writing</h3>
+              <Toggle label="Enter sends" help={enterSends ? 'Shift+Enter for a new line.' : 'Ctrl+Enter sends; Enter makes a new line.'} on={enterSends} onChange={setEnterSends} />
+              <Toggle label="Check spelling" help="Underline misspelled words while you write." on={prefs.spellcheck} onChange={(spellcheck) => setPref({ spellcheck })} />
+              <Toggle label="Suggestions" help="Show a few things to ask when a conversation is empty." on={prefs.suggestions} onChange={(suggestions) => setPref({ suggestions })} />
+              <h3>Messages</h3>
+              <Choice label="Style" value={prefs.bubbles} onChange={(bubbles) => setPref({ bubbles })} options={[['bubbles', 'Bubbles'], ['plain', 'Plain']]} />
+              <Toggle label="Show times" help="The time under every message, not only between days." on={prefs.times} onChange={(times) => setPref({ times })} />
+              <Choice label="What the bot did" help="Each reply lists the steps it took: searches, pages, files." value={prefs.steps} onChange={(steps) => setPref({ steps })}
+                options={[['collapsed', 'Folded'], ['open', 'Open']]} />
+            </>
+          ) : settings === 'notifications' ? <NotifyPane prefs={prefs} setPref={setPref} bots={bots} />
+            : settings === 'sidebar' ? (
+              <>
+                <h3>Each bot</h3>
+                <Toggle label="Latest news" help="Show what a bot last reported under its name." on={prefs.news} onChange={(news) => setPref({ news })} />
+                <Toggle label="Time" help="How long ago it last did something." on={prefs.sideTime} onChange={(sideTime) => setPref({ sideTime })} />
+                <Choice label="Order" help="Pinned bots stay on top." value={prefs.sort} onChange={(sort) => setPref({ sort })}
+                  options={[['pinned', 'As made'], ['recent', 'Recent'], ['name', 'A to Z']]} />
+                <h3>Pinned and hidden</h3>
+                <div className="setting"><div className="grow"><b>Pinned and hidden bots</b><small>{pinned.length} pinned, {hidden.length} hidden. Right-click a bot to change it.</small></div>
+                  <button className="btn" disabled={!pinned.length && !hidden.length} onClick={() => { setPinned([]); setHidden([]); }}>Reset</button></div>
+                <Toggle label="Ask before deleting" help="Deleting a bot removes its folder, memory and routines." on={prefs.confirmDelete} onChange={(confirmDelete) => setPref({ confirmDelete })} />
+              </>
+            )
             : settings === 'bots' ? (
               <>
                 <h3>New bots</h3>
                 <p className="hint">The model a new bot starts on. Each bot can change it later in Edit bot.</p>
                 <ModelPicker provider={defaultModel.provider} model={defaultModel.model} onChange={(provider, model) => setDefaultModel({ provider, model })} />
+                <Choice label="Effort" help={EFFORTS.find((e) => e[0] === prefs.defaultEffort)?.[2]} value={prefs.defaultEffort}
+                  onChange={(defaultEffort) => setPref({ defaultEffort })} options={EFFORTS.map(([v, l]) => [v, l])} />
                 <h3>Approvals</h3>
                 <div className="setting"><div className="grow"><b>Bots ask before they act</b>
-                  <small>Sending, buying, deleting, running a program or using a connector waits for your yes, in the chat and in the inbox. "Always allow" saves a rule for that bot and that kind of action.</small></div></div>
-                <h3>Sidebar</h3>
-                <div className="setting"><div className="grow"><b>Pinned and hidden bots</b><small>{pinned.length} pinned, {hidden.length} hidden. Right-click a bot to change it.</small></div>
-                  <button className="btn" disabled={!pinned.length && !hidden.length} onClick={() => { setPinned([]); setHidden([]); }}>Reset</button></div>
+                  <small>Sending, buying, deleting, running a program or using a connector waits for your yes, in the chat and in the inbox. "Always allow" saves a rule for that bot; take it back in the bot's details.</small></div></div>
               </>
             )
+            : settings === 'connectors' ? <ConnectorsPane bots={bots} notify={notify} onTelegram={() => setSettings('telegram')} telegramOn={!!telegram?.paired} />
             : settings === 'always' ? <BackgroundPane status={background} onChange={setBackground} notify={notify} onDone={() => setSettings(null)} />
+            : settings === 'keyboard' ? (
+              <dl className="keys">
+                <dt><kbd>Ctrl K</kbd></dt><dd>Find a bot</dd><dt><kbd>Ctrl N</kbd></dt><dd>New bot</dd>
+                <dt><kbd>Ctrl 1</kbd>–<kbd>9</kbd></dt><dd>Open a bot from the sidebar</dd><dt><kbd>Ctrl I</kbd></dt><dd>Inbox</dd>
+                <dt><kbd>Ctrl ,</kbd></dt><dd>Settings</dd><dt><kbd>{enterSends ? 'Enter' : 'Ctrl Enter'}</kbd></dt><dd>Send a message</dd>
+                <dt><kbd>Esc</kbd></dt><dd>Close a dialog or clear the search</dd><dt><kbd>Right-click</kbd></dt><dd>Rename, pin, hide, mute or delete a bot</dd>
+              </dl>
+            )
             : settings === 'about' ? <AboutPane bots={bots} notify={notify} reload={() => { loadInbox(); loadBots(); }} />
             : <TelegramPane status={telegram} bots={bots} onChange={setTelegram} />}
         </SettingsDialog>
       ) : null}
       {toast ? <div className={`toast ${toast.bad ? 'bad' : ''}`} role="status">{toast.text}</div> : null}
     </div>
+    </PrefsContext.Provider>
   );
 }
 
@@ -281,25 +355,97 @@ function AboutPane({ bots, notify, reload }: { bots: Bot[]; notify: (t: string, 
   );
 }
 
+// One setting that is on or off.
+function Toggle({ label, help, on, onChange, disabled }: { label: string; help?: string; on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <div className="setting"><div className="grow"><b>{label}</b>{help ? <small>{help}</small> : null}</div>
+      <button className={`switch ${on ? 'on' : ''}`} role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} /></div>
+  );
+}
+
+// One setting with a few choices, side by side.
+function Choice<T extends string>({ label, help, value, options, onChange }: { label: string; help?: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div className="setting"><div className="grow"><b>{label}</b>{help ? <small>{help}</small> : null}</div>
+      <div className="seg" role="radiogroup" aria-label={label}>
+        {options.map(([v, l]) => <button key={v} role="radio" aria-checked={v === value} className={v === value ? 'on' : ''} onClick={() => onChange(v)}>{l}</button>)}
+      </div></div>
+  );
+}
+
+function NotifyPane({ prefs, setPref, bots }: { prefs: Prefs; setPref: (p: Partial<Prefs>) => void; bots: Bot[] }) {
+  const can = typeof Notification !== 'undefined';
+  const [perm, setPerm] = useState(can ? Notification.permission : 'denied');
+  const ask = () => { if (can) Notification.requestPermission().then(setPerm).catch(() => {}); };
+  const turn = (patch: Partial<Prefs>) => { setPref(patch); if (Object.values(patch).some(Boolean) && perm === 'default') ask(); };
+  return (
+    <>
+      <p className="lead">When this window is in the background, a notification tells you what happened. Bots only run while this computer is on.</p>
+      {!can ? <div className="note">Notifications are not available here.</div>
+        : perm === 'denied' ? <div className="note">Notifications are blocked for this app. Allow them in your browser or system settings.</div>
+        : perm === 'default' ? <div className="setting"><div className="grow"><b>Allow notifications</b><small>Your system asks once.</small></div><button className="btn primary" onClick={ask}>Allow</button></div>
+        : null}
+      <h3>Tell me when</h3>
+      <Toggle label="A bot needs my yes" help="An approval is waiting: nothing happens until you answer." on={prefs.notifyApprovals} onChange={(notifyApprovals) => turn({ notifyApprovals })} />
+      <Toggle label="A report arrives" help="A routine finished, or something failed." on={prefs.notifyReports} onChange={(notifyReports) => turn({ notifyReports })} />
+      <Toggle label="A bot replies" help="Only for a bot you are not looking at." on={prefs.notifyReplies} onChange={(notifyReplies) => turn({ notifyReplies })} />
+      <h3>How</h3>
+      <Toggle label="Sound" help="A short chime, even when the window is open." on={prefs.sound} onChange={(sound) => { setPref({ sound }); if (sound) chime(); }} />
+      <Toggle label="Unread count in the title" help="Shows on the tab or taskbar, like (3) Mtrini Bots." on={prefs.titleCount} onChange={(titleCount) => setPref({ titleCount })} />
+      {bots.length ? (
+        <>
+          <h3>Muted bots</h3>
+          <div className="chips" role="group" aria-label="Muted bots">
+            {bots.map((b) => {
+              const m = prefs.muted.includes(b.id);
+              return <button key={b.id} className={m ? 'on' : ''} aria-pressed={m} onClick={() => setPref({ muted: m ? prefs.muted.filter((x) => x !== b.id) : [...prefs.muted, b.id] })}>
+                <Avatar bot={b} />{b.name}</button>;
+            })}
+          </div>
+          <p className="hint">A muted bot still reports to the inbox, quietly.</p>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+const PANES: [Pane, string, string, string][] = [
+  ['general', 'General', 'gear', 'theme dark light accent colour text size font density compact width motion animation reset'],
+  ['chat', 'Chat', 'chat', 'enter send spelling spellcheck suggestions bubbles plain times steps messages'],
+  ['notifications', 'Notifications', 'bell', 'notify sound chime mute title count approvals reports replies'],
+  ['sidebar', 'Sidebar', 'panel', 'news time order sort pinned hidden delete confirm'],
+  ['bots', 'Bots', 'home', 'model default effort approvals rules always allow'],
+  ['connectors', 'Connectors', 'apps', 'mcp plugins github notion brave search fetch folder server tools'],
+  ['always', 'Always on', 'clock', 'background keep running start sign in quit'],
+  ['telegram', 'Telegram', 'phone', 'phone message pair botfather'],
+  ['keyboard', 'Keyboard', 'keyboard', 'keys shortcuts ctrl'],
+  ['about', 'About', 'info', 'version data folder clear reports free model'],
+];
+
 function SettingsDialog({ pane, setPane, onClose, children }: { pane: Pane; setPane: (p: Pane) => void; onClose: () => void; children: React.ReactNode }) {
+  const [q, setQ] = useState('');
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const panes: [Pane, string, string][] = [['general', 'General', 'gear'], ['connectors', 'Connectors', 'apps'], ['bots', 'Bots', 'home'],
-    ['always', 'Always on', 'clock'], ['telegram', 'Telegram', 'phone'], ['about', 'About', 'info']];
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = PANES.filter(([, label, , keys]) => words.every((w) => `${label} ${keys}`.toLowerCase().includes(w)));
   return (
     <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="dialog settings" role="dialog" aria-modal="true" aria-label="Settings">
         <nav>
           <h2>Settings</h2>
-          {panes.map(([id, label, icon]) => (
+          <div className="sidefind setfind"><Icon name="search" />
+            <input type="search" value={q} placeholder="Search settings" aria-label="Search settings" onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]) setPane(shown[0][0]); if (e.key === 'Escape' && q) { e.stopPropagation(); setQ(''); } }} /></div>
+          {shown.map(([id, label, icon]) => (
             <button key={id} className={`navrow ${pane === id ? 'on' : ''}`} aria-current={pane === id} onClick={() => setPane(id)}><Icon name={icon} /><span className="grow">{label}</span></button>
           ))}
+          {shown.length === 0 ? <p className="blank">Nothing matches.</p> : null}
         </nav>
         <section>
-          <div className="sethead"><h2>{panes.find((p) => p[0] === pane)?.[1]}</h2><button className="btn ghost iconbtn" aria-label="Close settings" onClick={onClose}><Icon name="x" /></button></div>
+          <div className="sethead"><h2>{PANES.find((p) => p[0] === pane)?.[1]}</h2><button className="btn ghost iconbtn" aria-label="Close settings" onClick={onClose}><Icon name="x" /></button></div>
           {children}
         </section>
       </div>
@@ -322,10 +468,10 @@ function Rename({ bot, onClose, onDone }: { bot: Bot; onClose: () => void; onDon
 }
 
 // Create a bot: a name, a face, and the job it starts from. You tell it the rest in chat.
-function NewBot({ model, onClose, onCreated, onImport }: { model: { provider: string; model: string }; onClose: () => void; onCreated: (b: Bot) => void; onImport: () => void }) {
+function NewBot({ model, effort, onClose, onCreated, onImport }: { model: { provider: string; model: string }; effort: string; onClose: () => void; onCreated: (b: Bot) => void; onImport: () => void }) {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [tpl, setTpl] = useState('chief');
-  const [form, setForm] = useState({ name: '', role: '', instructions: '', provider: model.provider || 'free', model: model.model || '', color: COLORS[0], mascot: 'dune' });
+  const [form, setForm] = useState({ name: '', role: '', instructions: '', provider: model.provider || 'free', model: model.model || '', color: COLORS[0], mascot: 'dune', effort: effort || 'off' });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {

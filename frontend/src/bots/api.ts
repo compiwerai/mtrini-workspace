@@ -101,6 +101,8 @@ export const api = {
   removeConnector: (name: string) => call<{ ok: boolean }>(`/api/bots/connectors/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   testConnector: (name: string) => post<{ tools: { name: string; description: string }[]; error: string }>(`/api/bots/connectors/${encodeURIComponent(name)}/test`),
   health: () => call<{ ok: boolean; version: string }>('/api/health'),
+  rules: (id: string) => call<{ rules: string[] }>(`/api/bots/${id}/rules`),
+  removeRule: (id: string, rule: string) => post<{ rules: string[] }>(`/api/bots/${id}/rules/remove`, { rule }),
   providers: () => call<{ providers: Provider[] }>('/api/providers'),
   models: (provider: string) => call<{ models: { id: string; label: string }[] }>(`/api/models?provider=${encodeURIComponent(provider)}`),
 };

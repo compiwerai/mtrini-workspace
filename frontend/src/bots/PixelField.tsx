@@ -16,7 +16,7 @@ export function PixelField() {
     let ctx: CanvasRenderingContext2D | null = null;
     try { ctx = canvas.getContext('2d'); } catch { ctx = null; }
     if (!ctx) return;
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'still';
     let w = 0, h = 0, cols = 0, rows = 0, dpr = 1;
     let heat = new Float32Array(0);
     let hue = new Uint8Array(0);

@@ -4,6 +4,7 @@ import { MASCOT_NAMES, SHAPES, shapeKey } from './mascots';
 import { Avatar, Dialog, Icon, Menu, Rich } from './parts';
 import { CardCanvas, cardData, ShareCard, ShareRecipe } from './Share';
 import { BotConnectors } from './Connectors';
+import { EFFORTS, usePrefs } from './prefs';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const STARTERS = ['What can you do for me?', 'Search the web for today\'s AI news and give me 5 links', 'Remember that I prefer short answers'];
@@ -96,7 +97,13 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
   const firstDone = () => api.firstRunSeen().then((f) => onFirstRun?.(f)).catch(() => {});
   const firstAgain = () => api.startFirstRun().then((f) => onFirstRun?.(f)).catch((e) => notify(e.message, true));
   const [text, setText] = useState('');
+  const { prefs } = usePrefs();
   const end = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  // The box grows with what you write, up to a point.
+  useEffect(() => { const t = box.current; if (!t) return; t.style.height = 'auto'; t.style.height = `${Math.min(t.scrollHeight, 220)}px`; }, [text]);
+  const copy = (m: Message) => navigator.clipboard?.writeText(m.content).then(() => notify('Copied')).catch(() => notify('Could not copy', true));
+  const stamp = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const working = bot.state.status === 'working' || bot.state.status === 'queued';
   const asks = items.filter((i) => i.bot === bot.id && i.kind === 'approval' && i.state === 'pending');
 
@@ -136,7 +143,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
             <Avatar bot={bot} size="xl" status={bot.state.status} />
             <h2>{bot.name}</h2>
             <p>{bot.name} keeps its notes in its own folder, remembers what you tell it, and asks before it acts for you.</p>
-            <div className="starters">{STARTERS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
+            {prefs.suggestions ? <div className="starters">{STARTERS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div> : null}
           </div>
         ) : null}
         {msgs.map((m) => {
@@ -146,20 +153,25 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
             <React.Fragment key={m.id}>{sep}
               <div className="msg user">
                 <div className={`said ${m.routine ? 'auto' : ''}`}>{m.content}</div>
-                {m.routine || m.source === 'telegram' ? <div className="when">{m.routine ? 'on schedule' : 'from Telegram'}</div> : null}
+                {m.routine || m.source === 'telegram' || prefs.times
+                  ? <div className="when">{[prefs.times ? stamp(m.ts) : '', m.routine ? 'on schedule' : m.source === 'telegram' ? 'from Telegram' : ''].filter(Boolean).join(' · ')}</div> : null}
               </div>
             </React.Fragment>
           ) : (
             <React.Fragment key={m.id}>{sep}
               <div className="msg bot">
                 {m.steps && m.steps.length ? (
-                  <details className="trail">
+                  <details className="trail" open={prefs.steps === 'open' || undefined}>
                     <summary><Icon name="chevron" />{m.steps.length} {m.steps.length === 1 ? 'step' : 'steps'}</summary>
                     <ol>{m.steps.map((s, i) => <li key={i} className={s.ok === false ? 'failed' : ''}>{s.label}</li>)}</ol>
                   </details>
                 ) : null}
                 <Rich text={m.content} className={`text ${m.error ? 'bad' : ''}`} />
-                {shareable(m) ? <div className="when"><button className="linkbtn" onClick={() => setSharing(m)}>Share as card</button></div> : null}
+                <div className="when msgacts">
+                  {prefs.times ? <span>{stamp(m.ts)}</span> : null}
+                  {m.content.trim() ? <button className="btn ghost iconbtn sm" aria-label="Copy" title="Copy" onClick={() => copy(m)}><Icon name="copy" /></button> : null}
+                  {shareable(m) ? <button className="linkbtn" onClick={() => setSharing(m)}>Share as card</button> : null}
+                </div>
                 {firstReply?.id === m.id ? (
                   <div className="firstcard">
                     <CardCanvas data={cardData(bot, m.content).data} />
@@ -195,7 +207,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
         onClose={() => setSharing(null)} /> : null}
       <div className="composer">
         <div className="box">
-          <textarea rows={1} value={text} placeholder={bot.paused ? `${bot.name} is paused` : `Message ${bot.name}`} disabled={bot.paused}
+          <textarea ref={box} rows={1} value={text} spellCheck={prefs.spellcheck} placeholder={bot.paused ? `${bot.name} is paused` : `Message ${bot.name}`} disabled={bot.paused}
             aria-label={`Message ${bot.name}`} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               const enterSends = localStorage.getItem('bots.enterSends') !== 'false';
@@ -243,6 +255,8 @@ function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors }: { bo
   useEffect(() => subscribe((ev) => { if ('bot' in ev && ev.bot === bot.id && ev.type === 'state' && ev.status === 'idle') load(); }), [subscribe, bot.id, load]);
   const working = bot.state.status === 'working' || bot.state.status === 'queued';
   const toggle = async (r: Routine) => { try { await api.saveRoutine(bot.id, { ...r, enabled: !r.enabled }); load(); } catch (e: any) { notify(e.message, true); } };
+  const { prefs, set } = usePrefs();
+  const muted = prefs.muted.includes(bot.id);
   const memLines = (memory || '').split('\n').map((l) => l.replace(/^[-*#\s]+/, '').trim()).filter(Boolean);
 
   return (
@@ -270,6 +284,8 @@ function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors }: { bo
 
       <BotConnectors bot={bot} notify={notify} onManage={onConnectors} />
 
+      <Allowed bot={bot} notify={notify} />
+
       <section>
         <div className="dhead"><span>Memory</span><button className="linkbtn" onClick={() => setMemOpen(true)}>Edit</button></div>
         {memory === null ? null : memLines.length ? <ul className="memlist">{memLines.slice(0, 4).map((l, i) => <li key={i}>{l}</li>)}</ul>
@@ -280,8 +296,12 @@ function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors }: { bo
         <div className="dhead"><span>Bot</span><button className="linkbtn" onClick={onEdit}>Edit</button></div>
         <dl className="facts">
           <dt>Model</dt><dd>{bot.provider === 'free' ? 'Mtrini free model' : `${bot.provider}${bot.model ? ` · ${bot.model}` : ''}`}{bot.provider === 'free' ? <span className="free">Free</span> : null}</dd>
+          <dt>Effort</dt><dd>{EFFORTS.find((e) => e[0] === (bot.effort || 'off'))?.[1] || bot.effort}</dd>
           <dt>Folder</dt><dd className="mono" title={bot.folder}>{bot.folder}</dd>
         </dl>
+        <div className="setting slim"><div className="grow"><b>Notifications</b><small>{muted ? 'Muted: reports still reach the inbox.' : 'As in Settings.'}</small></div>
+          <button className={`switch ${muted ? '' : 'on'}`} role="switch" aria-checked={!muted} aria-label={`Notifications from ${bot.name}`}
+            onClick={() => set({ muted: muted ? prefs.muted.filter((x) => x !== bot.id) : [...prefs.muted, bot.id] })} /></div>
       </section>
 
       {open ? <RoutineSheet bot={bot} r={routinesList.find((x) => x.id === open.id) || open} notify={notify} onClose={() => setOpen(null)}
@@ -414,8 +434,40 @@ function Library({ bot }: { bot: Bot }) {
   );
 }
 
+// What a bot may do without asking, because you said "Always allow". Each rule can be taken back.
+const ruleLabel = (r: string) => {
+  const [tool, rest] = r.split(/:(.*)/s);
+  if (tool === 'execute_command') return rest ? `Run "${rest}"` : 'Run any program';
+  const mcp = tool.match(/^mcp__(.+?)__(.+)$/);
+  if (mcp) return `${mcp[1]}: ${mcp[2].replace(/_/g, ' ')}`;
+  const t = tool.replace(/_/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+function Allowed({ bot, notify }: { bot: Bot; notify: Notify }) {
+  const [rules, setRules] = useState<string[] | null>(null);
+  useEffect(() => { setRules(null); api.rules(bot.id).then((r) => setRules(r.rules)).catch(() => setRules([])); }, [bot.id, bot.state.status]);
+  const remove = async (rule: string) => {
+    try { setRules((await api.removeRule(bot.id, rule)).rules); notify(rule === '*' ? `${bot.name} asks again for everything` : `${bot.name} will ask again`); }
+    catch (e: any) { notify(e.message, true); }
+  };
+  if (!rules) return null;
+  return (
+    <section>
+      <div className="dhead"><span>Allowed without asking</span>{rules.length > 1 ? <button className="linkbtn" onClick={() => remove('*')}>Remove all</button> : null}</div>
+      {rules.length === 0 ? <p className="hint">Nothing. {bot.name} asks before every action that matters.</p> : (
+        <ul className="rulelist">
+          {rules.map((r) => (
+            <li key={r}><Icon name="shield" /><span className="grow" title={r}>{ruleLabel(r)}</span>
+              <button className="btn ghost iconbtn sm" aria-label={`Stop allowing ${ruleLabel(r)}`} title="Ask again" onClick={() => remove(r)}><Icon name="x" /></button></li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function EditBot({ bot, notify, onClose, onSaved }: { bot: Bot; notify: Notify; onClose: () => void; onSaved: () => void }) {
-  const [form, setForm] = useState({ name: bot.name, role: bot.role, instructions: bot.instructions, provider: bot.provider, model: bot.model, color: bot.color, mascot: shapeKey(bot.mascot) });
+  const [form, setForm] = useState({ name: bot.name, role: bot.role, instructions: bot.instructions, provider: bot.provider, model: bot.model, color: bot.color, mascot: shapeKey(bot.mascot), effort: bot.effort || 'off' });
   const dirty = (Object.keys(form) as (keyof typeof form)[]).some((k) => form[k] !== (bot as any)[k]);
   const save = async () => { try { await api.update(bot.id, form); notify('Saved'); onSaved(); } catch (e: any) { notify(e.message, true); } };
   return (
@@ -429,6 +481,11 @@ function EditBot({ bot, notify, onClose, onSaved }: { bot: Bot; notify: Notify; 
         <textarea id="s-instr" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} placeholder="What this bot is for, and how you like things done." />
         <small>Changes apply from the next new conversation.</small></div>
       <ModelPicker provider={form.provider} model={form.model} onChange={(provider, model) => setForm((f) => ({ ...f, provider, model }))} />
+      <div className="field"><span className="label">Effort</span>
+        <div className="seg" role="radiogroup" aria-label="Effort">
+          {EFFORTS.map(([v, l]) => <button key={v} type="button" role="radio" aria-checked={form.effort === v} className={form.effort === v ? 'on' : ''} onClick={() => setForm({ ...form, effort: v })}>{l}</button>)}
+        </div>
+        <small>{EFFORTS.find((e) => e[0] === form.effort)?.[2]}. More effort takes longer{form.provider === 'free' ? ' and uses more of the free allowance' : ''}.</small></div>
       <div className="foot"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!dirty} onClick={save}>Save changes</button></div>
     </Dialog>
   );

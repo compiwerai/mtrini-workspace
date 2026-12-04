@@ -481,3 +481,19 @@ def test_api_round_trip(monkeypatch):
         assert c.post("/api/bots/background/quit").status_code == 400  # only the desktop app quits this way
         assert c.delete(f"/api/bots/{bid}").json() == {"ok": True}
         assert c.get("/api/bots").json()["bots"] == []
+
+
+def test_saved_rules_can_be_listed_and_taken_back():
+    from fastapi.testclient import TestClient
+
+    from mtrini.agent import permissions
+    from mtrini.bots.app import app
+    b = bots.create("Rulebot", "", "")
+    permissions.add_rule(bots.files_dir(b.id), "execute_command", {"command": "git status"})
+    permissions.add_rule(bots.files_dir(b.id), "mcp:mcp__time__now", {})
+    c = TestClient(app)
+    assert c.get(f"/api/bots/{b.id}/rules").json()["rules"] == ["execute_command:git status", "mcp:mcp__time__now"]
+    assert c.post(f"/api/bots/{b.id}/rules/remove", json={"rule": "execute_command:git status"}).json()["rules"] == ["mcp:mcp__time__now"]
+    assert c.post(f"/api/bots/{b.id}/rules/remove", json={"rule": "*"}).json()["rules"] == []
+    assert c.patch(f"/api/bots/{b.id}", json={"effort": "high"}).json()["effort"] == "high"
+    assert c.patch(f"/api/bots/{b.id}", json={"effort": "turbo"}).status_code == 400

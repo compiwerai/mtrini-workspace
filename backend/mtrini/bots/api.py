@@ -434,6 +434,28 @@ class RoutineBody(BaseModel):
     enabled: bool = True
 
 
+# ---- what a bot may do without asking: the rules "Always allow" saved ----
+@router.get("/{bid}/rules")
+def rules_list(bid: str):
+    from ..agent import permissions
+    try:
+        return {"rules": permissions.load_rules(bots.files_dir(bots.get(bid).id))}
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.post("/{bid}/rules/remove")
+def rules_remove(bid: str, body: dict):
+    from ..agent import permissions
+    try:
+        root = bots.files_dir(bots.get(bid).id)
+    except bots.BotError as e:
+        raise _fail(e) from None
+    rule = str(body.get("rule") or "")
+    permissions.save_rules(root, [r for r in permissions.load_rules(root) if r != rule] if rule != "*" else [])
+    return {"rules": permissions.load_rules(root)}
+
+
 @router.get("/{bid}/routines")
 def routines_list(bid: str):
     _bot(bid)

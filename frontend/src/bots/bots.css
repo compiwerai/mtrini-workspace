@@ -186,7 +186,7 @@ button { cursor: pointer; transition: background-color 140ms var(--ease), color 
 .item small.last { font: 13px/20px var(--sans); color: var(--text2); }
 .switch { width: 32px; height: 20px; border-radius: 10px; border: 0; background: var(--line2); position: relative; flex-shrink: 0; padding: 0; }
 .switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #ffffff; box-shadow: var(--shadow-s); transition: transform 160ms var(--ease); }
-.switch.on { background: var(--text); } .switch.on::after { transform: translateX(12px); }
+.switch.on { background: var(--text); } .switch.on::after { transform: translateX(12px); background: var(--on-text); }
 .switch:disabled { opacity: 0.4; cursor: default; }
 .dialog .item small.last { white-space: normal; }
 .days { display: flex; gap: 4px; flex-wrap: wrap; }
@@ -586,3 +586,55 @@ details.more[open] summary svg { transform: rotate(90deg); }
 .field textarea.mono { font: 12px/18px var(--mono); }
 .routinelist span.rname { display: block; }
 .routinelist span.rname:hover { background: transparent; }
+
+/* settings controls */
+.seg { display: inline-flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: 999px; background: var(--pressed); }
+.seg button { height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--text2); font-size: 13px; white-space: nowrap; }
+.seg button:hover { color: var(--text); }
+.seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--line); }
+.field .seg { align-self: flex-start; }
+.setfind { margin: 0 12px 8px; height: 32px; }
+.dialog.settings nav .blank { padding: 8px 16px; }
+.chips button { display: inline-flex; align-items: center; gap: 6px; }
+.chips button .avatar { width: 18px; height: 18px; }
+.setting.slim { padding: 8px 0 0; border-bottom: 0; margin-top: 4px; }
+.rulelist { list-style: none; margin: 0; padding: 0; }
+.rulelist li { display: flex; align-items: center; gap: 8px; padding: 2px 0; font-size: 13px; line-height: 20px; color: var(--text2); }
+.rulelist li > svg { width: 14px; height: 14px; color: var(--muted); flex-shrink: 0; }
+.rulelist .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* message actions: copy and share, shown on hover */
+.msg .msgacts { display: flex; align-items: center; gap: 8px; min-height: 24px; margin-top: 4px; }
+.msg .msgacts > button { opacity: 0; transition: opacity 120ms var(--ease); }
+.msg:hover .msgacts > button, .msg .msgacts > button:focus-visible { opacity: 1; }
+.msg .msgacts .iconbtn.sm { width: 24px; height: 24px; }
+@media (hover: none) { .msg .msgacts > button { opacity: 1; } }
+
+/* message text size */
+[data-font='small'] .msgs .rich, [data-font='small'] .msg.user .said, [data-font='small'] .composer textarea { font-size: 13px; line-height: 20px; }
+[data-font='medium'] .msg.user .said, [data-font='medium'] .composer textarea { font-size: 15px; line-height: 22px; }
+[data-font='large'] .msgs .rich, [data-font='large'] .msg.user .said, [data-font='large'] .composer textarea { font-size: 17px; line-height: 26px; }
+
+/* conversation width */
+[data-width='narrow'] .msg, [data-width='narrow'] .live, [data-width='narrow'] .composer { max-width: 600px; }
+[data-width='wide'] .msg, [data-width='wide'] .live, [data-width='wide'] .composer, [data-width='wide'] .firstrun { max-width: 960px; }
+
+/* density */
+[data-density='compact'] .rosterrow { padding: 4px 8px; gap: 8px; }
+[data-density='compact'] .rosterrow .avatar { width: 24px; height: 24px; }
+[data-density='compact'] .msg { margin-bottom: 12px; }
+[data-density='compact'] .msg.user .said, [data-density='compact'] .msg.bot .text { padding: 6px 12px; }
+[data-density='compact'] .setting { padding: 8px 0; }
+[data-density='compact'] .msgs { padding-top: 12px; }
+
+/* motion */
+[data-motion='calm'] .avatar .body { animation: none !important; }
+[data-motion='still'] .avatar .body, [data-motion='still'] .avatar .eyes { animation: none !important; }
+[data-motion='still'] * { transition: none !important; }
+[data-motion='still'] canvas.pixelfield { opacity: 0.5; }
+
+/* plain messages: no bubbles, everything on the left */
+html[data-bubbles='plain'] .msg.user { text-align: left; }
+html[data-bubbles='plain'] .main .msg.user .said:not(.auto) { background: transparent; color: var(--text); border-radius: 0; padding: 0 0 0 12px; max-width: 100%; box-shadow: inset 2px 0 0 var(--line2); }
+html[data-bubbles='plain'][data-accent='bot'] .main .msg.user .said:not(.auto) { box-shadow: inset 2px 0 0 var(--bot); }
+html[data-bubbles='plain'] .msg.bot .text { background: transparent; padding: 0; max-width: 100%; border-radius: 0; }

@@ -26,6 +26,7 @@ from ..config import user_dir
 __version__ = "0.1.0"  # Mtrini Bots is its own app, with its own version
 
 COLORS = ["#4f8df7", "#f0892b", "#14b8a6", "#e5484d", "#ec4899", "#8b5cf6", "#f5a524", "#8d5a3c"]
+EFFORTS = ["low", "off", "high", "xhigh", "max"]  # "off" is the normal amount
 OLD_COLORS = ["#5ad1e6", "#26b97a", "#8a5cf5", "#e5505b", "#e2b93b", "#d86ad0"]  # still fine on bots and recipes made before
 _LOCK = threading.RLock()
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
@@ -239,6 +240,8 @@ def create(name: str, role: str = "", instructions: str = "", provider: str = "f
 def update(bid: str, patch: dict[str, Any]) -> Bot:
     with _LOCK:
         bot = get(bid)
+        if patch.get("effort") is not None and patch["effort"] not in EFFORTS:
+            raise BotError("Unknown effort.")
         if patch.get("mascot") is not None:
             if not mascot_key(patch["mascot"]):
                 raise BotError("Unknown mascot.")
