@@ -14,8 +14,12 @@ const PROVIDER_LOGO: Record<string, string> = {
 export function SourceLogo({ id, label }: { id: string; label: string }) {
   if (id === 'free') return <span className="cicon logo" aria-hidden="true"><img src="/bots.png" alt="" /></span>;
   if (id === 'compiwer-free') return (
-    <span className="cicon logo compiwer" aria-hidden="true"><img className="on-light" src="/brand/compiwer-icon-dark.png" alt="" />
+    <span className="cicon logo themed" aria-hidden="true"><img className="on-light" src="/brand/compiwer-icon-dark.png" alt="" />
       <img className="on-dark" src="/brand/compiwer-icon-light.png" alt="" /></span>);
+  // Hermes Agent's own mark (Nous Research, MIT): the light squircle on a light page, the dark one on dark.
+  if (id === 'hermes') return (
+    <span className="cicon logo themed" aria-hidden="true"><img className="on-light" src="/brand/hermes-icon-light.png" alt="" />
+      <img className="on-dark" src="/brand/hermes-icon-dark.png" alt="" /></span>);
   if (id === 'logosynth') return (
     <span className="cicon logo" aria-hidden="true"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#6467f2" />
       <rect x="8" y="14" width="3" height="9" rx="1.5" fill="#fff" /><rect x="13" y="9" width="3" height="14" rx="1.5" fill="#fff" />
