@@ -1,6 +1,6 @@
 // A bot's result as a card to share: its pixel face, its name, a headline, a few lines, and the Mtrini mark.
 // Drawn on this computer with a canvas; nothing is uploaded. Only what the user keeps in the preview is drawn.
-import { cells } from './mascots';
+import { EYE, shapeOf } from './mascots';
 
 export const SITE = 'compiwer.ai/bots';
 export const SITE_URL = 'https://compiwer.ai/bots';
@@ -149,16 +149,24 @@ export async function drawCard(canvas: HTMLCanvasElement, d: CardData): Promise<
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // the face, on a dark tile like the Mtrini camel
+  // the face: the bot's shape and its two eyes
   const T = 120;
-  rounded(ctx, L, 72, T, T, 26);
-  ctx.fillStyle = '#17191d';
-  ctx.fill();
-  const px = T / 14;
-  for (const [x, y, fill] of cells(d.mascot || 'camel', d.color)) {
-    ctx.fillStyle = fill;
-    ctx.fillRect(L + (x + 1) * px, 72 + (y + 1) * px, px + 0.5, px + 0.5);  // +0.5: no hairlines between cells
+  const s = shapeOf(d.mascot);
+  ctx.save();
+  ctx.translate(L, 72);
+  ctx.scale(T / 64, T / 64);
+  if (typeof Path2D !== 'undefined') {
+    const body = new Path2D(s.d);
+    ctx.fillStyle = d.color || '#4f8df7';
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = 5;
+    ctx.lineJoin = 'round';
+    ctx.fill(body, 'evenodd');
+    ctx.stroke(body);
   }
+  ctx.fillStyle = '#ffffff';
+  for (const dx of [0, EYE.gap]) { rounded(ctx, s.eyes[0] + dx - EYE.w / 2, s.eyes[1] - EYE.h / 2, EYE.w, EYE.h, EYE.w / 2); ctx.fill(); }
+  ctx.restore();
 
   ctx.fillStyle = '#171717';
   ctx.font = `500 36px ${SANS}`;

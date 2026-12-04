@@ -25,74 +25,84 @@ from ..config import user_dir
 
 __version__ = "0.1.0"  # Mtrini Bots is its own app, with its own version
 
-COLORS = ["#5ad1e6", "#f0892b", "#26b97a", "#8a5cf5", "#e5505b", "#e2b93b", "#4f8df7", "#d86ad0"]
+COLORS = ["#4f8df7", "#f0892b", "#14b8a6", "#e5484d", "#ec4899", "#8b5cf6", "#f5a524", "#8d5a3c"]
+OLD_COLORS = ["#5ad1e6", "#26b97a", "#8a5cf5", "#e5505b", "#e2b93b", "#d86ad0"]  # still fine on bots and recipes made before
 _LOCK = threading.RLock()
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 MAX_CONVERSATION = 400
 MAX_INBOX = 300
 
-MASCOTS = ["camel", "fennec", "owl", "stork", "cat", "tortoise", "parrot", "beetle", "bee", "gecko"]
+MASCOTS = ["dune", "arch", "moon", "leaf", "diamond", "bell", "zellige", "bean", "lantern", "shield"]
+# Bots and recipes from before the shapes had animals: each animal keeps a face of its own.
+OLD_MASCOTS = {"camel": "dune", "fennec": "arch", "owl": "moon", "stork": "leaf", "cat": "diamond",
+               "tortoise": "shield", "parrot": "bell", "beetle": "zellige", "bee": "bean", "gecko": "lantern"}
+
+
+def mascot_key(m: Any) -> str:
+    """A shape name, from a shape or an old animal name; empty when it is neither."""
+    m = str(m or "")
+    return m if m in MASCOTS else OLD_MASCOTS.get(m, "")
 
 TEMPLATES: list[dict[str, Any]] = [
-    {"key": "chief", "name": "Atlas", "role": "Chief of staff", "mascot": "camel",
+    {"key": "chief", "name": "Atlas", "role": "Chief of staff", "mascot": "dune",
      "instructions": "Keep me on top of my day. Collect what my other bots reported, my notes in your folder, and "
                      "what I told you matters. Be short: what needs me, what is done, what is next.",
      "routines": [{"title": "Morning briefing", "kind": "daily", "time": "08:30",
                    "prompt": "Write my morning briefing: what needs my attention today, what you or the other bots "
                              "finished since yesterday, and my three priorities. Read your notes first. If you have "
                              "nothing new, say so in one line."}]},
-    {"key": "research", "name": "Scout", "role": "Researcher", "mascot": "fennec",
+    {"key": "research", "name": "Scout", "role": "Researcher", "mascot": "arch",
      "instructions": "Research topics on the web for me. Give sources as links. Separate what you verified from what "
                      "you could not. Keep a file per topic in your folder so you know what you already told me.",
      "routines": [{"title": "What's new", "kind": "daily", "time": "09:00",
                    "prompt": "Search the web for news on the topics in topics.md in your folder. Report only what is "
                              "new since your last report (keep seen.md up to date), with links. If topics.md is "
                              "missing, ask me which topics to follow."}]},
-    {"key": "watch", "name": "Sentinel", "role": "Web watcher", "mascot": "owl",
+    {"key": "watch", "name": "Sentinel", "role": "Web watcher", "mascot": "moon",
      "instructions": "Watch web pages for changes that matter to me (availability, new posts, deadlines). "
                      "Keep the last state of each page in your folder and tell me only when something changed.",
      "routines": [{"title": "Check my pages", "kind": "interval", "minutes": 180,
                    "prompt": "Check every page listed in watch.md in your folder. Compare with the last state you "
                              "saved. Report only real changes, with the link. If nothing changed, reply 'No changes.'"}]},
-    {"key": "writer", "name": "Quill", "role": "Writer", "mascot": "stork",
+    {"key": "writer", "name": "Quill", "role": "Writer", "mascot": "leaf",
      "instructions": "Draft posts, emails and documents in my voice. Save every draft as a file in your folder. "
                      "Never send or publish anything yourself: hand me the draft.",
      "routines": []},
-    {"key": "news", "name": "Herald", "role": "News digest", "mascot": "parrot",
+    {"key": "news", "name": "Herald", "role": "News digest", "mascot": "bell",
      "instructions": "Read the sites I follow so I don't have to. One digest a day, eight items at most, each with a "
                      "one-line reason it matters to me and a link. No filler.",
      "routines": [{"title": "Daily digest", "kind": "daily", "time": "07:30",
                    "prompt": "Open each site listed in sources.md in your folder and pick what is new since your last "
                              "digest (keep seen.md). Write at most eight items, most important first, each with a "
                              "link. If sources.md is missing, ask me which sites to follow."}]},
-    {"key": "deals", "name": "Bazaar", "role": "Price watcher", "mascot": "cat",
+    {"key": "deals", "name": "Bazaar", "role": "Price watcher", "mascot": "diamond",
      "instructions": "Watch prices for things I want to buy. Keep a price history per product in your folder. Tell me "
                      "only when a price drops or reaches my target. Never buy anything.",
      "routines": [{"title": "Check prices", "kind": "interval", "minutes": 360,
                    "prompt": "For each product in wishlist.md (a link and my target price), read the current price and "
                              "add it to prices.md. Report only drops and targets reached, with the link. If nothing "
                              "moved, reply 'No changes.'"}]},
-    {"key": "study", "name": "Sage", "role": "Study coach", "mascot": "tortoise",
+    {"key": "study", "name": "Sage", "role": "Study coach", "mascot": "shield",
      "instructions": "Help me learn what is in the notes I put in your folder. Quiz me, track what I get wrong in "
                      "progress.md, and come back to the weak spots. Explain simply and briefly.",
      "routines": [{"title": "Evening quiz", "kind": "daily", "time": "18:00",
                    "prompt": "Write five questions from the notes in your folder, weighted to what progress.md says I "
                              "get wrong. Put the answers at the end. If there are no notes yet, ask me to add some."}]},
-    {"key": "jobs", "name": "Compass", "role": "Job scout", "mascot": "gecko",
+    {"key": "jobs", "name": "Compass", "role": "Job scout", "mascot": "lantern",
      "instructions": "Find openings that fit profile.md in your folder. For each, say why it fits and what is missing. "
                      "Draft applications only when I ask, as files. Never apply or send anything yourself.",
      "routines": [{"title": "New openings", "kind": "daily", "time": "10:00",
                    "prompt": "Check the job boards listed in boards.md for roles that fit profile.md. Report only "
                              "openings you have not reported before (keep seen.md), with links. If either file is "
                              "missing, ask me for it."}]},
-    {"key": "social", "name": "Echo", "role": "Social drafts", "mascot": "bee",
+    {"key": "social", "name": "Echo", "role": "Social drafts", "mascot": "bean",
      "instructions": "Turn my notes and ideas into post drafts in my voice. Save them under drafts/ in your folder. "
                      "Never post, reply or publish anywhere: I do that myself.",
      "routines": [{"title": "Posts for the week", "kind": "weekly", "time": "09:00", "days": [0],
                    "prompt": "Draft five posts for this week from ideas.md in your folder and save them in drafts/ "
                              "with today's date. List their first lines in your report. If ideas.md is missing, ask "
                              "me what I want to talk about."}]},
-    {"key": "repo", "name": "Patch", "role": "Repo watcher", "mascot": "beetle",
+    {"key": "repo", "name": "Patch", "role": "Repo watcher", "mascot": "zellige",
      "instructions": "Watch the code repositories I care about. Tell me about new issues, pull requests and releases "
                      "that need me, in one line each with a link. Skip noise.",
      "routines": [{"title": "Repo check", "kind": "interval", "minutes": 180,
@@ -166,8 +176,7 @@ def _load(d: Path) -> Bot | None:
     known = {k: data[k] for k in Bot.__dataclass_fields__ if k in data}
     known["id"] = d.name
     bot = Bot(**known)
-    if bot.mascot not in MASCOTS:  # bots made before mascots get one from their name, always the same
-        bot.mascot = default_mascot(bot.name)
+    bot.mascot = mascot_key(bot.mascot) or default_mascot(bot.name)  # bots made before mascots get one from their name
     return bot
 
 
@@ -221,8 +230,8 @@ def create(name: str, role: str = "", instructions: str = "", provider: str = "f
             bid = f"{_slug(name)}-{n}"
         bot = Bot(id=bid, name=name, role=" ".join(str(role).split())[:80], instructions=str(instructions).strip()[:4000],
                   provider=provider or "free", model=model or "", effort=effort or "off",
-                  color=color if color in COLORS else _free(COLORS, [b.color for b in existing], len(existing)),
-                  mascot=mascot if mascot in MASCOTS else default_mascot(name), created=time.time())
+                  color=color if color in COLORS + OLD_COLORS else _free(COLORS, [b.color for b in existing], len(existing)),
+                  mascot=mascot_key(mascot) or default_mascot(name), created=time.time())
         files_dir(bid)
         return save(bot)
 
@@ -230,8 +239,10 @@ def create(name: str, role: str = "", instructions: str = "", provider: str = "f
 def update(bid: str, patch: dict[str, Any]) -> Bot:
     with _LOCK:
         bot = get(bid)
-        if patch.get("mascot") is not None and patch["mascot"] not in MASCOTS:
-            raise BotError("Unknown mascot.")
+        if patch.get("mascot") is not None:
+            if not mascot_key(patch["mascot"]):
+                raise BotError("Unknown mascot.")
+            patch = {**patch, "mascot": mascot_key(patch["mascot"])}
         for key in ("role", "instructions", "provider", "model", "effort", "color", "paused", "mascot"):
             if key in patch and patch[key] is not None:
                 setattr(bot, key, patch[key])

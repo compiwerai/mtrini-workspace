@@ -64,7 +64,8 @@ def test_create_list_update_delete():
     assert [x.name for x in bots.list_bots()] == ["Scout", "Atlas"]
     assert a.id == "scout" and a.color != b.color and bots.files_dir(a.id).is_dir()
     assert a.mascot in bots.MASCOTS and bots.get(a.id).mascot == a.mascot  # every bot has a mascot, and keeps it
-    assert bots.update(a.id, {"mascot": "owl"}).mascot == "owl"
+    assert bots.update(a.id, {"mascot": "moon"}).mascot == "moon"
+    assert bots.update(a.id, {"mascot": "owl"}).mascot == "moon"  # an old animal name still works
     with pytest.raises(bots.BotError, match="mascot"):
         bots.update(a.id, {"mascot": "dragon"})
     with pytest.raises(bots.BotError, match="already have a bot called scout"):
@@ -446,7 +447,7 @@ def test_api_round_trip(monkeypatch):
             assert c.delete(f"/api/bots/{b['id']}").json() == {"ok": True}
         made = c.post("/api/bots", json={"template": "research", "provider": "local", "model": "m"}).json()
         assert made["name"] == "Scout" and made["routines"] == 1 and made["state"]["status"] == "idle"
-        assert made["mascot"] == "fennec"
+        assert made["mascot"] == "arch"
         tpls = c.get("/api/bots/templates").json()["templates"]
         assert len(tpls) == 11 and all(t["mascot"] in bots.MASCOTS for t in tpls if t["key"] != "blank")
         assert len({t["mascot"] for t in tpls}) == 11  # each ready-made bot has its own

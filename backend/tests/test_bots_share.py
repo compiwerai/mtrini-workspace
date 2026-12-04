@@ -83,7 +83,7 @@ def test_a_recipe_carries_the_job_and_nothing_personal():
     (bots.files_dir(b.id) / "profile.md").write_text("Private CV", encoding="utf-8")
     r = share.recipe(b.id)
     assert r == {"mtriniBot": 1, "name": "Compass", "role": "Job scout", "instructions": "Find openings that fit profile.md.",
-                 "mascot": "gecko", "color": b.color,
+                 "mascot": "lantern", "color": b.color,
                  "routines": [{"title": "New openings", "prompt": "Check boards.md", "kind": "daily", "time": "10:00"}]}
     text = json.dumps(r)
     assert "example.com" not in text and "Private CV" not in text and "gpt-x" not in text and "openai" not in text

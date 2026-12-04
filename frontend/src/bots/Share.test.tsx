@@ -144,8 +144,8 @@ describe('sharing in the app', () => {
     state.bots = [bot()];
     render(<BotsApp />);
     fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
-    fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Share recipe' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Scout' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Share recipe' }));
     await waitFor(() => expect((screen.getByLabelText('Recipe link') as HTMLInputElement).value).toBe('https://compiwer.ai/bots/r#eyJtdHJpbmlCb3QiOjF9'));
     expect(screen.getByText(/Not the memory, files, conversation or model/)).toBeTruthy();
   });
@@ -167,5 +167,5 @@ describe('sharing in the app', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Compass' }));
     await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/recipes/import')?.body).toEqual({ text: 'https://compiwer.ai/bots/r#eyJ9' }));
     expect(await screen.findByText(/Compass is ready/)).toBeTruthy();
-  });
+  }, 20000);  // several dialogs in a row: slow when the whole suite runs at once
 });

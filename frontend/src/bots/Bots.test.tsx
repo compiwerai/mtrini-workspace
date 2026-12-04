@@ -57,7 +57,7 @@ describe('Mtrini Bots', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create bot' }));
     await waitFor(() => expect(calls.some((c) => c.url === '/api/bots' && c.method === 'POST')).toBe(true));
     const made = calls.find((c) => c.url === '/api/bots' && c.method === 'POST')!;
-    expect(made.body).toMatchObject({ name: 'Atlas', role: 'Chief of staff', template: 'chief', provider: 'free', mascot: 'camel' });
+    expect(made.body).toMatchObject({ name: 'Atlas', role: 'Chief of staff', template: 'chief', provider: 'free', mascot: 'dune' });
     expect(await screen.findByText(/Atlas keeps its notes in its own folder/)).toBeTruthy();
   });
 
@@ -80,6 +80,17 @@ describe('Mtrini Bots', () => {
     expect(await screen.findByText('approved')).toBeTruthy();
   });
 
+  it('asks for approval right in the chat', async () => {
+    state.bots = [bot({ waiting: 1, state: { status: 'waiting', label: '', since: 1 } })];
+    state.inbox = [{ id: 'a1', bot: 'scout', botName: 'Scout', botColor: '#5ad1e6', kind: 'approval', title: 'Scout wants to: send the form', body: 'On element [3].', ts: 5, read: false, state: 'pending' }];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    const card = await screen.findByRole('group', { name: 'Scout wants to: send the form' });
+    expect(card.textContent).toContain('Nothing has been done yet.');
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/inbox/scout/a1/resolve')?.body).toEqual({ decision: 'allow' }));
+  });
+
   it('shows a bot\'s conversation with its steps and sends a message', async () => {
     state.bots = [bot()];
     state.conversation = [
@@ -96,8 +107,9 @@ describe('Mtrini Bots', () => {
     fireEvent.change(box, { target: { value: 'Thanks' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout/message')?.body).toEqual({ text: 'Thanks' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Routines' }));
-    expect(await screen.findByText(/Every day at 09:00/)).toBeTruthy();
+    expect(await screen.findByText(/Every day at 09:00/)).toBeTruthy();  // its routines, in the details beside the chat
+    fireEvent.click(screen.getByRole('button', { name: /What's new/ }));
+    expect(await screen.findByRole('button', { name: 'Test' })).toBeTruthy();
   });
 
   it('shows a reply even when another live update arrives in the same moment', async () => {
@@ -118,6 +130,7 @@ describe('Mtrini Bots', () => {
   it('lets you keep bots running, and is honest about what that means', async () => {
     state.bots = [bot()];
     render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Settings/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Always on' }));
     expect(await screen.findByText(/can't run while it is off/)).toBeTruthy();
     expect((screen.getByRole('switch', { name: 'Start when I sign in' }) as HTMLButtonElement).disabled).toBe(true);  // not the installed app

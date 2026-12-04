@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Bot } from './api';
-import { cells } from './mascots';
+import { EYE, shapeOf } from './mascots';
 
 // One line-icon set, one stroke.
 const PATHS: Record<string, string> = {
@@ -23,6 +23,15 @@ const PATHS: Record<string, string> = {
   share: 'M12 15V4M8 8l4-4 4 4M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6',
   download: 'M12 4v11M8 11l4 4 4-4M5 19h14',
   folder: 'M3 6.500a1 1 0 0 1 1-1h5l2 2.500h9a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6.500z',
+  panel: 'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM15 5v14',
+  edit: 'M4 20h4L19 9l-4-4L4 16v4zM13.500 6.500l4 4',
+  up: 'M12 19V5M6 11l6-6 6 6',
+  file: 'M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5',
+  more: 'M6 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM12 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2zM18 11a1 1 0 1 1 0 2 1 1 0 0 1 0-2z',
+  gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.400 15a1.700 1.700 0 0 0 .3 1.800l.1.1a2 2 0 1 1-2.800 2.800l-.1-.1a1.700 1.700 0 0 0-1.800-.3 1.700 1.700 0 0 0-1 1.500V21a2 2 0 1 1-4 0v-.1a1.700 1.700 0 0 0-1.100-1.500 1.700 1.700 0 0 0-1.800.3l-.1.1a2 2 0 1 1-2.800-2.800l.1-.1a1.700 1.700 0 0 0 .3-1.800 1.700 1.700 0 0 0-1.500-1H3a2 2 0 1 1 0-4h.1a1.700 1.700 0 0 0 1.500-1.100 1.700 1.700 0 0 0-.3-1.800l-.1-.1a2 2 0 1 1 2.800-2.800l.1.1a1.700 1.700 0 0 0 1.800.3H9a1.700 1.700 0 0 0 1-1.500V3a2 2 0 1 1 4 0v.1a1.700 1.700 0 0 0 1 1.500 1.700 1.700 0 0 0 1.800-.3l.1-.1a2 2 0 1 1 2.800 2.800l-.1.1a1.700 1.700 0 0 0-.3 1.800V9a1.700 1.700 0 0 0 1.500 1H21a2 2 0 1 1 0 4h-.1a1.700 1.700 0 0 0-1.500 1z',
+  pin: 'M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5',
+  hide: 'M3 3l18 18M10.600 6.100A9.800 9.800 0 0 1 12 6c5 0 8.500 4 9.500 6a13 13 0 0 1-2.400 3.100M6.600 6.600C4.400 8 3 10 2.500 12c1 2 4.500 6 9.500 6 1.600 0 3-.4 4.300-1M9.900 9.900a3 3 0 0 0 4.200 4.200',
+  apps: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
 };
 
 export function Icon({ name }: { name: keyof typeof PATHS | string }) {
@@ -33,14 +42,24 @@ export function Icon({ name }: { name: keyof typeof PATHS | string }) {
   );
 }
 
-// A bot's face: its pixel mascot on a dark tile, like the camel in the Mtrini logo.
-export function Avatar({ bot, size, status }: { bot: Pick<Bot, 'name' | 'color'> & { mascot?: string; paused?: boolean }; size?: 'lg' | 'md'; status?: string }) {
+// A bot's face: a flat shape in its colour and two eyes. The eyes do the acting: they blink at rest, squint and
+// bounce while it works, look around while it waits for you, and close halfway when it is paused.
+export function Avatar({ bot, size, status, title }: {
+  bot: Pick<Bot, 'name' | 'color'> & { mascot?: string; paused?: boolean }; size?: 'lg' | 'md' | 'xl'; status?: string; title?: string;
+}) {
+  const s = shapeOf(bot.mascot);
+  const fill = bot.paused ? '#a1a1aa' : bot.color || '#4f8df7';
+  const [ex, ey] = s.eyes;
+  const mood = bot.paused ? 'is-paused' : status === 'queued' ? 'is-working' : status ? `is-${status}` : '';
   return (
-    <span className={`avatar ${size || ''} ${status && !bot.paused ? `is-${status}` : ''}`} aria-hidden="true">
-      <svg viewBox="0 0 14 14" shapeRendering="crispEdges">
-        {cells(bot.mascot || 'camel', bot.color, bot.paused).map(([x, y, fill]) => <rect key={`${x}-${y}`} x={x + 1} y={y + 1} width="1" height="1" fill={fill} />)}
+    <span className={`avatar ${size || ''} ${mood}`} aria-hidden={title ? undefined : true} title={title}>
+      <svg viewBox="0 0 64 64">
+        <g className="body"><path d={s.d} fill={fill} stroke={fill} strokeWidth="5" strokeLinejoin="round" fillRule="evenodd" />
+          <g className="eyes">
+            <rect x={ex - EYE.w / 2} y={ey - EYE.h / 2} width={EYE.w} height={EYE.h} rx={EYE.w / 2} fill="#ffffff" />
+            <rect x={ex + EYE.gap - EYE.w / 2} y={ey - EYE.h / 2} width={EYE.w} height={EYE.h} rx={EYE.w / 2} fill="#ffffff" />
+          </g></g>
       </svg>
-      {status ? <i className={bot.paused ? 'paused' : status === 'queued' ? 'working' : status} /> : null}
     </span>
   );
 }
@@ -87,6 +106,44 @@ export function toHtml(text: string): string {
 
 export function Rich({ text, className }: { text: string; className?: string }) {
   return <div className={`rich ${className || ''}`} dangerouslySetInnerHTML={{ __html: toHtml(text) }} />;
+}
+
+export type MenuItem = { label: string; icon?: string; danger?: boolean; onClick: () => void };
+
+// A small floating menu at a point: a right-click on a bot, or the "more" button.
+export function MenuList({ items, at, onClose, label }: { items: MenuItem[]; at: { x: number; y: number }; onClose: () => void; label: string }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('mousedown', down);
+    window.addEventListener('keydown', key);
+    ref.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    return () => { window.removeEventListener('mousedown', down); window.removeEventListener('keydown', key); };
+  }, [onClose]);
+  const x = Math.min(at.x, (window.innerWidth || 1200) - 220);
+  return (
+    <div ref={ref} className="menu" role="menu" aria-label={label} style={{ left: Math.max(8, x), top: at.y }}>
+      {items.map((it) => (
+        <button key={it.label} role="menuitem" className={it.danger ? 'danger' : ''} onClick={() => { onClose(); it.onClick(); }}>
+          {it.icon ? <Icon name={it.icon} /> : null}{it.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
+  const [at, setAt] = React.useState<{ x: number; y: number } | null>(null);
+  return (
+    <>
+      <button className="btn ghost iconbtn" aria-label={label} title="More" aria-haspopup="menu" aria-expanded={!!at}
+        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.right - 200, y: r.bottom + 6 }); }}>
+        <Icon name="more" />
+      </button>
+      {at ? <MenuList label={label} items={items} at={at} onClose={() => setAt(null)} /> : null}
+    </>
+  );
 }
 
 export function Dialog({ title, intro, onClose, children, className }: { title: string; intro?: string; onClose: () => void; children: React.ReactNode; className?: string }) {

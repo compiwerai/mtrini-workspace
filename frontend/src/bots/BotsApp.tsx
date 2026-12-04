@@ -1,14 +1,31 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ago, api, listen, type Background, type Bot, type BotEvent, type FirstRun, type InboxItem, type Telegram, type Template } from './api';
-import { BotView, MascotPicker, ModelPicker } from './BotView';
-import { Avatar, Dialog, Icon, Rich } from './parts';
+import { BotView, COLORS, DeleteBot, doing, FacePicker, ModelPicker } from './BotView';
+import { Avatar, Dialog, Icon, MenuList, Rich } from './parts';
 import { Home, matches } from './Home';
 import { ImportRecipe, ShareCard } from './Share';
+import { shapeKey } from './mascots';
 
 type View = { kind: 'home' } | { kind: 'inbox' } | { kind: 'bot'; id: string };
+type Pane = 'general' | 'always' | 'telegram';
 const waiting = (i: InboxItem) => i.kind === 'approval' && i.state === 'pending';
-const CREW: [string, string, string][] = [['Atlas', '#5ad1e6', 'camel'], ['Scout', '#f0892b', 'fennec'], ['Sentinel', '#26b97a', 'owl'],
-  ['Quill', '#8a5cf5', 'stork'], ['Bazaar', '#e5505b', 'cat'], ['Sage', '#e2b93b', 'tortoise'], ['Herald', '#4f8df7', 'parrot'], ['Patch', '#d86ad0', 'beetle']];
+const CREW: [string, string, string][] = [['Atlas', '#4f8df7', 'dune'], ['Scout', '#f0892b', 'arch'], ['Sentinel', '#14b8a6', 'moon'],
+  ['Quill', '#8b5cf6', 'leaf'], ['Bazaar', '#e5484d', 'diamond'], ['Sage', '#f5a524', 'shield'], ['Herald', '#ec4899', 'bell'], ['Patch', '#8d5a3c', 'zellige']];
+
+// Text on a bot's colour: white, unless the colour is light enough that black reads better.
+const ink = (hex: string) => {
+  const n = parseInt((hex || '').replace('#', ''), 16);
+  if (Number.isNaN(n)) return '#ffffff';
+  const [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255].map((c) => { const x = c / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#111113' : '#ffffff';
+};
+
+// Small things this computer remembers about how you like the app: pins, hidden bots, theme, accent.
+const stored = <T,>(key: string, fallback: T): T => { try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } };
+function useStored<T>(key: string, fallback: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => stored(key, fallback));
+  return [v, (next: T) => { setV(next); try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* private mode */ } }];
+}
 
 export default function BotsApp() {
   const [bots, setBots] = useState<Bot[]>([]);
@@ -28,9 +45,16 @@ export default function BotsApp() {
   const [firstRun, setFirstRun] = useState<FirstRun | null>(null);
   const firstBot = useRef('');
   const [telegram, setTelegram] = useState<Telegram | null>(null);
-  const [showTelegram, setShowTelegram] = useState(false);
   const [background, setBackground] = useState<Background | null>(null);
-  const [showBackground, setShowBackground] = useState(false);
+  const [settings, setSettings] = useState<Pane | null>(null);
+  const [pinned, setPinned] = useStored<string[]>('bots.pinned', []);
+  const [hidden, setHidden] = useStored<string[]>('bots.hidden', []);
+  const [showHidden, setShowHidden] = useState(false);
+  const [theme, setTheme] = useStored<'system' | 'light' | 'dark'>('bots.theme', 'system');
+  const [accent, setAccent] = useStored<'bot' | 'black'>('bots.accent', 'bot');
+  const [menu, setMenu] = useState<{ bot: Bot; x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState<Bot | null>(null);
+  const [deleting, setDeleting] = useState<Bot | null>(null);
   const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
   const toastTimer = useRef<number>();
 
@@ -64,98 +88,242 @@ export default function BotsApp() {
     return () => { close(); window.clearInterval(poll); };
   }, [loadBots, loadInbox]);
 
-  // Ctrl+K (Cmd+K): find a bot from anywhere
+  // Light, dark, or whatever the system says; and whether buttons take the bot's colour.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        find.current?.focus();
-        find.current?.select();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    const apply = () => { document.documentElement.dataset.theme = theme === 'system' ? (media?.matches ? 'dark' : 'light') : theme; };
+    apply();
+    media?.addEventListener?.('change', apply);
+    return () => media?.removeEventListener?.('change', apply);
+  }, [theme]);
+  useEffect(() => { document.documentElement.dataset.accent = accent; }, [accent]);
 
   const unread = items.filter((i) => !i.read).length;
   const current = view.kind === 'bot' ? bots.find((b) => b.id === view.id) : undefined;
   // Each bot's latest news, for the roster: what needs you, what it is doing, or what it last reported.
   const latest: Record<string, InboxItem> = {};
   for (const i of items) if (!latest[i.bot] && !(i.kind === 'approval' && i.state !== 'pending')) latest[i.bot] = i;
-  const roster = bots.filter((b) => !filter || matches(filter, b.name, b.role, b.instructions));
+  const found = bots.filter((b) => !filter || matches(filter, b.name, b.role, b.instructions));
+  const order = (list: Bot[]) => [...list.filter((b) => pinned.includes(b.id)), ...list.filter((b) => !pinned.includes(b.id))];
+  const roster = order(found.filter((b) => filter || !hidden.includes(b.id)));
+  const tucked = filter ? [] : order(found.filter((b) => hidden.includes(b.id)));
+  const open = (id: string) => setView({ kind: 'bot', id });
   useEffect(() => { document.title = unread ? `(${unread}) Mtrini Bots` : 'Mtrini Bots'; }, [unread]);
 
+  // Ctrl+K search, Ctrl+N new bot, Ctrl+1 to 9 a bot, Ctrl+, settings. (Cmd on a Mac.)
+  const keys = useRef({ roster, open });
+  keys.current = { roster, open };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'k') { e.preventDefault(); find.current?.focus(); find.current?.select(); }
+      else if (k === 'n') { e.preventDefault(); setCreating(true); }
+      else if (k === ',') { e.preventDefault(); setSettings('general'); }
+      else if (/^[1-9]$/.test(k)) { const b = keys.current.roster[Number(k) - 1]; if (b) { e.preventDefault(); keys.current.open(b.id); } }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const row = (b: Bot) => {
+    const busy = b.state.status === 'working' || b.state.status === 'queued';
+    const news = latest[b.id];
+    const line = b.waiting ? 'Needs attention' : busy ? (b.state.label || 'Working') : b.paused ? 'Paused' : news ? news.title : b.role || 'Ready';
+    const when = busy || b.waiting ? b.state.since : news?.ts;
+    return (
+      <button key={b.id} aria-label={b.name} className={`rosterrow ${view.kind === 'bot' && view.id === b.id ? 'on' : ''} ${news && !news.read ? 'fresh' : ''}`}
+        title={doing(b)} onClick={() => open(b.id)} onContextMenu={(e) => { e.preventDefault(); setMenu({ bot: b, x: e.clientX, y: e.clientY }); }}>
+        <Avatar bot={b} status={b.state.status} />
+        <span className="t">
+          <span className="top"><b>{b.name}</b>{pinned.includes(b.id) ? <span className="pinned" aria-label="Pinned"><Icon name="pin" /></span> : null}{when ? <time>{ago(when)}</time> : null}</span>
+          <small className={busy ? 'working' : b.waiting ? 'waiting' : ''}>{line}</small>
+        </span>
+      </button>
+    );
+  };
+  const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+
   return (
-    <div className="app">
+    <div className="app" style={current ? { ['--bot' as string]: current.color, ['--bot-ink' as string]: ink(current.color) } : undefined}>
       <aside className="side">
-        <div className="brand"><img src="/bots.png" alt="" /><b>Mtrini Bots</b></div>
-        <button className={`navrow ${view.kind === 'home' ? 'on' : ''}`} title="Home" onClick={() => setView({ kind: 'home' })}>
-          <Icon name="home" /><span className="grow">Home</span>
-        </button>
-        <button className={`navrow ${view.kind === 'inbox' ? 'on' : ''}`} title="Inbox" onClick={() => setView({ kind: 'inbox' })}>
-          <Icon name="inbox" /><span className="grow">Inbox</span>{unread ? <span className="count" aria-label={`${unread} unread`}>{unread}</span> : null}
-        </button>
+        <div className="sidetop">
+          <button className="brand" onClick={() => setView({ kind: 'home' })} title="Home"><img src="/bots.png" alt="" /><b>Mtrini Bots</b></button>
+          <button className="btn ghost iconbtn" aria-label="New bot" title="New bot (Ctrl+N)" onClick={() => setCreating(true)}><Icon name="plus" /></button>
+        </div>
         <div className="sidefind">
           <Icon name="search" />
           <input ref={find} type="search" value={filter} placeholder="Search" aria-label="Find a bot" onChange={(e) => setFilter(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') { setFilter(''); e.currentTarget.blur(); }
-              if (e.key === 'Enter' && roster[0]) { setView({ kind: 'bot', id: roster[0].id }); setFilter(''); e.currentTarget.blur(); }
+              if (e.key === 'Enter' && roster[0]) { open(roster[0].id); setFilter(''); e.currentTarget.blur(); }
             }} />
-          <button aria-label="New bot" title="New bot" onClick={() => setCreating(true)}><Icon name="plus" /></button>
+          <kbd>Ctrl K</kbd>
         </div>
         <div className="botlist">
-          {roster.map((b) => {
-            const busy = b.state.status === 'working' || b.state.status === 'queued';
-            const news = latest[b.id];
-            const line = b.waiting ? 'Needs your yes.' : busy ? (b.state.label || 'Working') : b.paused ? 'Paused'
-              : news ? news.title : b.role || 'Ready';
-            const when = busy || b.waiting ? b.state.since : news?.ts;
-            return (
-              <button key={b.id} aria-label={b.name} className={`rosterrow ${view.kind === 'bot' && view.id === b.id ? 'on' : ''} ${news && !news.read ? 'fresh' : ''}`}
-                title={busy ? b.state.label || 'Working' : `${b.name}${b.role ? ` · ${b.role}` : ''}`} onClick={() => setView({ kind: 'bot', id: b.id })}>
-                <Avatar bot={b} status={b.state.status} />
-                <span className="t">
-                  <span className="top"><b>{b.name}</b>{when ? <time>{ago(when)}</time> : null}</span>
-                  <small className={busy ? 'working' : b.waiting ? 'waiting' : ''}>{line}</small>
-                </span>
-              </button>
-            );
-          })}
+          {roster.map(row)}
           {filter && roster.length === 0 ? <p className="blank">No bot matches "{filter}".</p> : null}
+          {tucked.length ? (
+            <>
+              <button className="hiddenhead" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)}>
+                <Icon name="chevron" />Hidden bots<span>{tucked.length}</span>
+              </button>
+              {showHidden ? tucked.map(row) : null}
+            </>
+          ) : null}
         </div>
         <div className="sidefoot">
-          <button className="navrow" title="Always on" aria-label="Always on" onClick={() => { setShowBackground(true); api.background().then(setBackground).catch(() => {}); }}>
-            <Icon name="clock" /><span className="grow">Always on</span><span className="mono">{background?.keepRunning ? 'on' : 'off'}</span>
+          <button className={`navrow ${view.kind === 'home' ? 'on' : ''}`} onClick={() => setView({ kind: 'home' })}><Icon name="home" /><span className="grow">Home</span></button>
+          <button className={`navrow ${view.kind === 'inbox' ? 'on' : ''}`} title="Inbox" onClick={() => setView({ kind: 'inbox' })}>
+            <Icon name="inbox" /><span className="grow">Inbox</span>{unread ? <span className="count" aria-label={`${unread} unread`}>{unread}</span> : null}
           </button>
-          <button className="navrow" title="Telegram" aria-label="Telegram" onClick={() => setShowTelegram(true)}>
-            <Icon name="phone" /><span className="grow">Telegram</span><span className="mono">{telegram?.paired ? 'on' : 'off'}</span>
-          </button>
+          <button className="navrow" onClick={() => setSettings('telegram')}><Icon name="apps" /><span className="grow">Connect apps</span><span className="mono">{telegram?.paired ? '1' : ''}</span></button>
+          <button className="navrow" onClick={() => setSettings('general')}><Icon name="gear" /><span className="grow">Settings</span><kbd>Ctrl ,</kbd></button>
         </div>
       </aside>
 
       <main className="main">
         {view.kind === 'home' || (view.kind === 'bot' && !current) ? (
-          <Home bots={bots} items={items} loaded={loaded} openBot={(id) => setView({ kind: 'bot', id })} notify={notify} searchRef={search}
-            onImport={() => setImporting(true)} onCreated={(b) => loadBots().then(() => setView({ kind: 'bot', id: b.id }))} />
+          <Home bots={bots} items={items} loaded={loaded} openBot={open} notify={notify} searchRef={search}
+            onImport={() => setImporting(true)} onCreated={(b) => loadBots().then(() => open(b.id))} />
         ) : view.kind === 'inbox' || !current ? (
           <Inbox items={items} bots={bots} loaded={loaded} onNew={() => setCreating(true)} onImport={() => setImporting(true)} reload={() => { loadInbox(); loadBots(); }}
-            openBot={(id) => setView({ kind: 'bot', id })} notify={notify} />
+            openBot={open} notify={notify} />
         ) : (
-          <BotView bot={current} subscribe={subscribe} hasBrowser={hasBrowser} onChanged={loadBots} notify={notify}
+          <BotView bot={current} subscribe={subscribe} hasBrowser={hasBrowser} items={items} onInbox={() => { loadInbox(); loadBots(); }} onChanged={loadBots} notify={notify}
             firstRun={firstRun} onFirstRun={setFirstRun}
-            onDeleted={() => { setView({ kind: 'inbox' }); loadBots(); loadInbox(); notify('Bot deleted'); }} />
+            onDeleted={() => { setView({ kind: 'home' }); loadBots(); loadInbox(); notify('Bot deleted'); }} />
         )}
       </main>
 
+      {menu ? (
+        <MenuList label={`${menu.bot.name} menu`} at={{ x: menu.x, y: menu.y }} onClose={() => setMenu(null)} items={[
+          { label: 'Rename bot', icon: 'edit', onClick: () => setRenaming(menu.bot) },
+          { label: pinned.includes(menu.bot.id) ? 'Unpin' : 'Pin to top', icon: 'pin', onClick: () => setPinned(toggle(pinned, menu.bot.id)) },
+          { label: hidden.includes(menu.bot.id) ? 'Show in sidebar' : 'Hide from sidebar', icon: 'hide', onClick: () => setHidden(toggle(hidden, menu.bot.id)) },
+          { label: 'Delete', icon: 'trash', danger: true, onClick: () => setDeleting(menu.bot) },
+        ]} />
+      ) : null}
+      {renaming ? <Rename bot={renaming} onClose={() => setRenaming(null)} onDone={() => { setRenaming(null); loadBots(); }} /> : null}
+      {deleting ? <DeleteBot bot={deleting} onClose={() => setDeleting(null)} onDelete={async () => {
+        try { await api.remove(deleting.id); notify('Bot deleted'); if (view.kind === 'bot' && view.id === deleting.id) setView({ kind: 'home' }); }
+        catch (e: any) { notify(e.message, true); }
+        setDeleting(null); loadBots(); loadInbox();
+      }} /> : null}
       {creating ? <NewBot onClose={() => setCreating(false)} onImport={() => { setCreating(false); setImporting(true); }}
-        onCreated={(b) => { setCreating(false); loadBots().then(() => setView({ kind: 'bot', id: b.id })); }} /> : null}
+        onCreated={(b) => { setCreating(false); loadBots().then(() => open(b.id)); }} /> : null}
       {importing ? <ImportRecipe onClose={() => setImporting(false)}
-        onImported={(b) => { setImporting(false); notify(`${b.name} is ready. Its routines are off until you switch them on.`); loadBots().then(() => setView({ kind: 'bot', id: b.id })); }} /> : null}
-      {showBackground ? <BackgroundDialog status={background} onChange={setBackground} onClose={() => setShowBackground(false)} notify={notify} /> : null}
-      {showTelegram ? <TelegramDialog status={telegram} bots={bots} onChange={setTelegram} onClose={() => setShowTelegram(false)} /> : null}
+        onImported={(b) => { setImporting(false); notify(`${b.name} is ready. Its routines are off until you switch them on.`); loadBots().then(() => open(b.id)); }} /> : null}
+      {settings ? (
+        <SettingsDialog pane={settings} setPane={setSettings} onClose={() => setSettings(null)}>
+          {settings === 'general' ? (
+            <>
+              <h3>Appearance</h3>
+              <div className="setting"><div className="grow"><b>Theme</b></div>
+                <select aria-label="Theme" value={theme} onChange={(e) => setTheme(e.target.value as typeof theme)}>
+                  <option value="system">Follow system</option><option value="light">Light</option><option value="dark">Dark</option>
+                </select></div>
+              <div className="setting"><div className="grow"><b>Accent</b><small>Buttons and your messages take the colour of the bot you are talking to.</small></div>
+                <select aria-label="Accent" value={accent} onChange={(e) => setAccent(e.target.value as typeof accent)}>
+                  <option value="bot">Bot colour</option><option value="black">Black</option>
+                </select></div>
+              <h3>Sidebar</h3>
+              <div className="setting"><div className="grow"><b>Pinned and hidden bots</b><small>{pinned.length} pinned, {hidden.length} hidden. Right-click a bot to change it.</small></div>
+                <button className="btn" disabled={!pinned.length && !hidden.length} onClick={() => { setPinned([]); setHidden([]); }}>Reset</button></div>
+              <h3>Keys</h3>
+              <dl className="keys">
+                <dt><kbd>Ctrl K</kbd></dt><dd>Find a bot</dd><dt><kbd>Ctrl N</kbd></dt><dd>New bot</dd>
+                <dt><kbd>Ctrl 1</kbd>–<kbd>9</kbd></dt><dd>Open a bot from the sidebar</dd><dt><kbd>Ctrl ,</kbd></dt><dd>Settings</dd>
+              </dl>
+            </>
+          ) : settings === 'always' ? <BackgroundPane status={background} onChange={setBackground} notify={notify} onDone={() => setSettings(null)} />
+            : <TelegramPane status={telegram} bots={bots} onChange={setTelegram} />}
+        </SettingsDialog>
+      ) : null}
       {toast ? <div className={`toast ${toast.bad ? 'bad' : ''}`} role="status">{toast.text}</div> : null}
     </div>
+  );
+}
+
+function SettingsDialog({ pane, setPane, onClose, children }: { pane: Pane; setPane: (p: Pane) => void; onClose: () => void; children: React.ReactNode }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const panes: [Pane, string, string][] = [['general', 'General', 'gear'], ['always', 'Always on', 'clock'], ['telegram', 'Telegram', 'phone']];
+  return (
+    <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="dialog settings" role="dialog" aria-modal="true" aria-label="Settings">
+        <nav>
+          <h2>Settings</h2>
+          {panes.map(([id, label, icon]) => (
+            <button key={id} className={`navrow ${pane === id ? 'on' : ''}`} aria-current={pane === id} onClick={() => setPane(id)}><Icon name={icon} /><span className="grow">{label}</span></button>
+          ))}
+        </nav>
+        <section>
+          <div className="sethead"><h2>{panes.find((p) => p[0] === pane)?.[1]}</h2><button className="btn ghost iconbtn" aria-label="Close settings" onClick={onClose}><Icon name="x" /></button></div>
+          {children}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Rename({ bot, onClose, onDone }: { bot: Bot; onClose: () => void; onDone: () => void }) {
+  const [name, setName] = useState(bot.name);
+  const [err, setErr] = useState('');
+  const save = async () => { try { await api.update(bot.id, { name }); onDone(); } catch (e: any) { setErr(e.message); } };
+  return (
+    <Dialog title="Rename bot" onClose={onClose}>
+      <div className="field"><label htmlFor="rn-name">Name</label>
+        <input id="rn-name" autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} /></div>
+      {err ? <div className="err" role="alert">{err}</div> : null}
+      <div className="foot"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!name.trim() || name === bot.name} onClick={save}>Rename</button></div>
+    </Dialog>
+  );
+}
+
+// Create a bot: a name, a face, and the job it starts from. You tell it the rest in chat.
+function NewBot({ onClose, onCreated, onImport }: { onClose: () => void; onCreated: (b: Bot) => void; onImport: () => void }) {
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [tpl, setTpl] = useState('chief');
+  const [form, setForm] = useState({ name: '', role: '', instructions: '', provider: 'free', model: '', color: COLORS[0], mascot: 'dune' });
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.templates().then((r) => { setTemplates(r.templates); const t = r.templates.find((x) => x.key === 'chief'); if (t) setForm((f) => ({ ...f, name: t.name, role: t.role, instructions: t.instructions, mascot: shapeKey(t.mascot || f.mascot) })); }).catch(() => {});
+  }, []);
+  const pick = (t: Template) => { setTpl(t.key); setForm({ ...form, name: t.name, role: t.role, instructions: t.instructions, mascot: t.mascot ? shapeKey(t.mascot) : form.mascot }); };
+  const create = async () => {
+    setBusy(true); setErr('');
+    try { onCreated(await api.create({ ...form, template: tpl })); } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
+  const chosen = templates.find((t) => t.key === tpl);
+  return (
+    <Dialog title="New bot" onClose={onClose}>
+      <FacePicker name={form.name} mascot={form.mascot} color={form.color} onChange={(mascot, color) => setForm({ ...form, mascot, color })} />
+      <div className="field"><label htmlFor="n-name">Name</label><input id="n-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Atlas" /></div>
+      <div className="field"><span className="label">Start from</span>
+        <div className="jobs" role="group" aria-label="Job">
+          {templates.map((t) => (
+            <button key={t.key} type="button" className={tpl === t.key ? 'on' : ''} aria-pressed={tpl === t.key} onClick={() => pick(t)}>{t.role || 'Blank'}</button>
+          ))}
+        </div>
+        <small>{chosen?.routines.length ? `Comes with a routine: ${chosen.routines.join(', ')}` : chosen ? 'No routine to start with' : ''}</small>
+      </div>
+      <details className="more">
+        <summary><Icon name="chevron" />Job and model</summary>
+        <div className="field"><label htmlFor="n-role">Role</label><input id="n-role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder="Chief of staff" /></div>
+        <div className="field"><label htmlFor="n-instr">What is it for?</label>
+          <textarea id="n-instr" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} placeholder="What this bot is for, and how you like things done." /></div>
+        <ModelPicker provider={form.provider} model={form.model} onChange={(provider, model) => setForm((f) => ({ ...f, provider, model }))} />
+      </details>
+      {form.provider === 'free' ? <p className="hint">Runs on the Mtrini free model: no key, no account.</p> : null}
+      {err ? <div className="err" role="alert">{err}</div> : null}
+      <div className="foot"><button className="btn ghost" style={{ marginRight: 'auto' }} onClick={onImport}>From a recipe</button>
+        <button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !form.name.trim()} onClick={create}>Create bot</button></div>
+    </Dialog>
   );
 }
 
@@ -272,56 +440,16 @@ function Inbox({ items, bots, loaded, onNew, onImport, reload, openBot, notify }
   );
 }
 
-function NewBot({ onClose, onCreated, onImport }: { onClose: () => void; onCreated: (b: Bot) => void; onImport: () => void }) {
-  const [templates, setTemplates] = useState<Template[]>([]);
-  const [tpl, setTpl] = useState('chief');
-  const [form, setForm] = useState({ name: '', role: '', instructions: '', provider: 'free', model: '', color: '#5ad1e6', mascot: 'camel' });
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api.templates().then((r) => { setTemplates(r.templates); const t = r.templates.find((x) => x.key === 'chief'); if (t) setForm((f) => ({ ...f, name: t.name, role: t.role, instructions: t.instructions, mascot: t.mascot || f.mascot })); }).catch(() => {});
-  }, []);
-  const pick = (t: Template) => { setTpl(t.key); setForm({ ...form, name: t.name, role: t.role, instructions: t.instructions, mascot: t.mascot || form.mascot }); };
-  const create = async () => {
-    setBusy(true); setErr('');
-    try { onCreated(await api.create({ ...form, template: tpl })); } catch (e: any) { setErr(e.message); setBusy(false); }
-  };
-  const chosen = templates.find((t) => t.key === tpl);
-  return (
-    <Dialog title="New bot" intro="Pick a job to start from. Everything can be changed later." onClose={onClose}>
-      <div className="jobs" role="group" aria-label="Job">
-        {templates.map((t) => (
-          <button key={t.key} type="button" className={tpl === t.key ? 'on' : ''} aria-pressed={tpl === t.key} onClick={() => pick(t)}>{t.role || 'Blank'}</button>
-        ))}
-      </div>
-      <p className="jobnote">{chosen?.routines.length ? `Comes with a routine: ${chosen.routines.join(', ')}` : chosen ? 'No routine to start with' : ''}</p>
-      <div className="row">
-        <div className="field"><label htmlFor="n-name">Name</label><input id="n-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Atlas" /></div>
-        <div className="field"><label htmlFor="n-role">Role</label><input id="n-role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder="Chief of staff" /></div>
-      </div>
-      <div className="field"><label htmlFor="n-instr">What is it for?</label>
-        <textarea id="n-instr" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} placeholder="What this bot is for, and how you like things done." /></div>
-      <ModelPicker provider={form.provider} model={form.model} onChange={(provider, model) => setForm((f) => ({ ...f, provider, model }))} />
-      <div className="field">
-        <span className="label">Mascot</span>
-        <MascotPicker mascot={form.mascot} color={form.color} onChange={(mascot, color) => setForm({ ...form, mascot, color })} />
-      </div>
-      {err ? <div className="err" role="alert">{err}</div> : null}
-      <div className="foot"><button className="btn ghost tall" style={{ marginRight: 'auto' }} onClick={onImport}>From a recipe</button>
-        <button className="btn ghost tall" onClick={onClose}>Cancel</button><button className="btn primary tall" disabled={busy || !form.name.trim()} onClick={create}>Create bot</button></div>
-    </Dialog>
-  );
-}
-
-function BackgroundDialog({ status, onChange, onClose, notify }: { status: Background | null; onChange: (b: Background) => void; onClose: () => void; notify: (t: string, bad?: boolean) => void }) {
+function BackgroundPane({ status, onChange, onDone, notify }: { status: Background | null; onChange: (b: Background) => void; onDone: () => void; notify: (t: string, bad?: boolean) => void }) {
   const [err, setErr] = useState('');
   const set = async (patch: { keepRunning?: boolean; autostart?: boolean }) => {
     setErr('');
     try { onChange(await api.saveBackground(patch)); } catch (e: any) { setErr(e.message); }
   };
-  const quit = async () => { try { await api.quit(); notify('Bots stopped. You can close this window.'); onClose(); } catch (e: any) { setErr(e.message); } };
+  const quit = async () => { try { await api.quit(); notify('Bots stopped. You can close this window.'); onDone(); } catch (e: any) { setErr(e.message); } };
   return (
-    <Dialog title="Always on" intro="Let your bots keep their schedule when you are not looking." onClose={onClose}>
+    <>
+      <p className="lead">Let your bots keep their schedule when you are not looking.</p>
       <div className="table">
         <div className="item">
           <button className={`switch ${status?.keepRunning ? 'on' : ''}`} role="switch" aria-checked={!!status?.keepRunning} aria-label="Keep running when I close the window"
@@ -341,15 +469,12 @@ function BackgroundDialog({ status, onChange, onClose, notify }: { status: Backg
         Bots run while this computer is on and awake. They can't run while it is off: that would need a server, and Mtrini Bots runs on your own machine.
       </p>
       {err ? <div className="err" role="alert">{err}</div> : null}
-      <div className="foot">
-        {status?.desktop ? <button className="btn danger tall" onClick={quit}>Stop bots and quit</button> : null}
-        <button className="btn tall" onClick={onClose}>Done</button>
-      </div>
-    </Dialog>
+      {status?.desktop ? <div className="foot"><button className="btn danger" onClick={quit}>Stop bots and quit</button></div> : null}
+    </>
   );
 }
 
-function TelegramDialog({ status, bots, onChange, onClose }: { status: Telegram | null; bots: Bot[]; onChange: (t: Telegram) => void; onClose: () => void }) {
+function TelegramPane({ status, bots, onChange }: { status: Telegram | null; bots: Bot[]; onChange: (t: Telegram) => void }) {
   const [token, setToken] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -364,7 +489,8 @@ function TelegramDialog({ status, bots, onChange, onClose }: { status: Telegram 
     setBusy(false);
   };
   return (
-    <Dialog title="Telegram" intro="Text your bots from your phone, get their reports there, and approve or deny with one tap." onClose={onClose}>
+    <>
+      <p className="lead">Text your bots from your phone, get their reports there, and approve or deny with one tap.</p>
       {!status?.connected ? (
         <>
           <ol className="howto">
@@ -375,14 +501,14 @@ function TelegramDialog({ status, bots, onChange, onClose }: { status: Telegram 
           <div className="field"><label htmlFor="t-token">Bot token</label>
             <input id="t-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste the token from BotFather" /></div>
           {err ? <div className="err" role="alert">{err}</div> : null}
-          <div className="foot"><button className="btn ghost tall" onClick={onClose}>Close</button><button className="btn primary tall" disabled={busy || !token.trim()} onClick={connect}>Connect</button></div>
+          <div className="foot"><button className="btn primary" disabled={busy || !token.trim()} onClick={connect}>Connect</button></div>
         </>
       ) : !status.paired ? (
         <>
           <p className="hint">Send this code to {status.username ? <b>@{status.username}</b> : 'your bot'} in Telegram. Only the chat that sends it is ever answered.</p>
           <div className="code" aria-label="Pairing code">{status.pairCode}</div>
           {status.error ? <div className="err" role="alert">{status.error}</div> : <p className="hint">Waiting for your message</p>}
-          <div className="foot"><button className="btn danger tall" onClick={() => api.telegramDisconnect().then(onChange)}>Disconnect</button><button className="btn tall" onClick={onClose}>Close</button></div>
+          <div className="foot"><button className="btn danger" onClick={() => api.telegramDisconnect().then(onChange)}>Disconnect</button></div>
         </>
       ) : (
         <>
@@ -393,9 +519,9 @@ function TelegramDialog({ status, bots, onChange, onClose }: { status: Telegram 
             </select></div>
           {status.error ? <div className="err" role="alert">{status.error}</div> : null}
           {err ? <div className="err" role="alert">{err}</div> : null}
-          <div className="foot"><button className="btn danger tall" onClick={() => api.telegramDisconnect().then(onChange)}>Disconnect</button><button className="btn tall" onClick={onClose}>Close</button></div>
+          <div className="foot"><button className="btn danger" onClick={() => api.telegramDisconnect().then(onChange)}>Disconnect</button></div>
         </>
       )}
-    </Dialog>
+    </>
   );
 }

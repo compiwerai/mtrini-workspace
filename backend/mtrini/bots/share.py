@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import COLORS, MASCOTS, Bot, BotError, create, get, list_bots
+from . import COLORS, OLD_COLORS, Bot, BotError, create, get, list_bots, mascot_key
 from . import routines as _routines
 
 SITE = "https://compiwer.ai/bots"
@@ -138,8 +138,8 @@ def parse(text: str) -> dict[str, Any]:
         "name": " ".join(str(data["name"]).split())[:40],
         "role": " ".join(str(data.get("role") or "").split())[:80],
         "instructions": str(data.get("instructions") or "").strip()[:4000],
-        "mascot": data.get("mascot") if data.get("mascot") in MASCOTS else "",
-        "color": data.get("color") if data.get("color") in COLORS else "",
+        "mascot": mascot_key(data.get("mascot")),
+        "color": data.get("color") if data.get("color") in COLORS + OLD_COLORS else "",
         "routines": [],
     }
     for r in (data.get("routines") or [])[:10] if isinstance(data.get("routines"), list) else []:

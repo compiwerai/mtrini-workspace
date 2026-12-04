@@ -1,70 +1,90 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ago, api, until, type Bot, type BotEvent, type FirstRun, type Message, type Provider, type Routine } from './api';
-import { MASCOT_NAMES } from './mascots';
-import { Avatar, Dialog, Icon, Rich } from './parts';
+import { ago, api, until, type Bot, type BotEvent, type FirstRun, type InboxItem, type Message, type Provider, type Routine } from './api';
+import { MASCOT_NAMES, SHAPES, shapeKey } from './mascots';
+import { Avatar, Dialog, Icon, Menu, Rich } from './parts';
 import { CardCanvas, cardData, ShareCard, ShareRecipe } from './Share';
 
-type Tab = 'chat' | 'routines' | 'memory' | 'files' | 'settings';
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const STARTERS = ['What can you do for me?', 'Search the web for today\'s AI news and give me 5 links', 'Remember that I prefer short answers'];
 
 type Subscribe = (fn: (ev: BotEvent) => void) => () => void;
+type Notify = (t: string, bad?: boolean) => void;
 const shareable = (m: Message) => m.role === 'assistant' && !m.error && !m.stopped && !m.approval && m.content.trim().length > 30;
+export const doing = (b: Bot) => (b.paused ? 'Paused' : b.state.status === 'working' || b.state.status === 'queued' ? b.state.label || 'Working'
+  : b.state.status === 'waiting' ? 'Waiting for your yes' : 'Ready');
+const DETAILS = 'bots.details';
 
-export function BotView({ bot, subscribe, hasBrowser, onChanged, onDeleted, notify, firstRun, onFirstRun }: {
-  bot: Bot; subscribe: Subscribe; hasBrowser: boolean; onChanged: () => void; onDeleted: () => void;
-  notify: (text: string, bad?: boolean) => void; firstRun?: FirstRun | null; onFirstRun?: (f: FirstRun) => void;
+// One bot: a single timeline you talk in, and beside it the bot's details and library.
+export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onChanged, onDeleted, notify, firstRun, onFirstRun }: {
+  bot: Bot; subscribe: Subscribe; hasBrowser: boolean; items: InboxItem[]; onInbox: () => void; onChanged: () => void; onDeleted: () => void;
+  notify: Notify; firstRun?: FirstRun | null; onFirstRun?: (f: FirstRun) => void;
 }) {
-  const [tab, setTab] = useState<Tab>('chat');
-  useEffect(() => { setTab('chat'); }, [bot.id]);
+  const [details, setDetails] = useState(() => localStorage.getItem(DETAILS) !== 'closed');
+  const [editing, setEditing] = useState(false);
+  const [recipe, setRecipe] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const toggleDetails = () => setDetails((d) => { localStorage.setItem(DETAILS, d ? 'closed' : 'open'); return !d; });
   const busy = bot.state.status === 'working' || bot.state.status === 'queued';
-  const status = bot.paused ? 'paused' : busy ? 'working' : bot.state.status === 'waiting' ? 'waiting for you' : 'ready';
 
   const showBrowser = async () => {
     try { await api.showBrowser(bot.id); notify(`${bot.name}'s browser is open. Sign in there if a site needs it, then close the window.`); }
     catch (e: any) { notify(e.message, true); }
   };
-  const togglePause = async () => {
-    try { await api.update(bot.id, { paused: !bot.paused }); onChanged(); } catch (e: any) { notify(e.message, true); }
-  };
+  const togglePause = async () => { try { await api.update(bot.id, { paused: !bot.paused }); onChanged(); } catch (e: any) { notify(e.message, true); } };
+  const fresh = async () => { try { await api.newConversation(bot.id); notify(`${bot.name} starts a new conversation. Its memory and files are kept.`); onChanged(); } catch (e: any) { notify(e.message, true); } };
+  const remove = async () => { try { await api.remove(bot.id); onDeleted(); } catch (e: any) { notify(e.message, true); } };
 
   return (
     <>
-      <header className="head">
-        <Avatar bot={bot} size="md" />
-        <div className="grow">
-          <h1>{bot.name}</h1>
-          <span className="sub">{bot.role || 'Assistant'}</span>
-          <span className={`status ${busy ? 'working' : bot.state.status === 'waiting' ? 'waiting' : ''}`}>{status}</span>
-        </div>
-        {hasBrowser ? <button className="btn ghost" onClick={showBrowser} title="Open this bot's own browser so you can sign in to a site"><Icon name="globe" />Show browser</button> : null}
-        <button className="btn ghost" onClick={togglePause}><Icon name={bot.paused ? 'play' : 'pause'} />{bot.paused ? 'Resume' : 'Pause'}</button>
+      <header className="head bothead">
+        <button className="who" onClick={toggleDetails} title="View details" aria-label={`${bot.name} details`} aria-expanded={details}>
+          <Avatar bot={bot} status={bot.state.status} />
+          <b>{bot.name}</b>
+          <span className={`status ${busy ? 'working' : bot.state.status === 'waiting' ? 'waiting' : ''}`}>{doing(bot)}</span>
+        </button>
+        <span className="grow" />
+        {hasBrowser ? <button className="btn ghost iconbtn" onClick={showBrowser} aria-label="Show browser" title="Open this bot's own browser, to sign in to a site"><Icon name="globe" /></button> : null}
+        <button className={`btn ghost iconbtn ${details ? 'pressed' : ''}`} onClick={toggleDetails} aria-label="Details" aria-pressed={details} title="Details"><Icon name="panel" /></button>
+        <Menu label={`More for ${bot.name}`} items={[
+          { label: 'Edit bot', icon: 'edit', onClick: () => setEditing(true) },
+          { label: bot.paused ? 'Resume' : 'Pause', icon: bot.paused ? 'play' : 'pause', onClick: togglePause },
+          { label: 'New conversation', icon: 'plus', onClick: fresh },
+          { label: 'Share recipe', icon: 'share', onClick: () => setRecipe(true) },
+          { label: 'Delete bot', icon: 'trash', danger: true, onClick: () => setConfirm(true) },
+        ]} />
       </header>
-      <nav className="tabs" role="tablist">
-        {(['chat', 'routines', 'memory', 'files', 'settings'] as Tab[]).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {t.charAt(0).toUpperCase() + t.slice(1)}
-          </button>
-        ))}
-      </nav>
-      <div className="pane">
-        {tab === 'chat' ? (
-          <div className="chatwrap">
-            <Chat bot={bot} subscribe={subscribe} notify={notify} firstRun={firstRun?.bot === bot.id ? firstRun : null} onFirstRun={onFirstRun} />
-            <BotSide bot={bot} subscribe={subscribe} onRoutines={() => setTab('routines')} />
-          </div>
-        ) : null}
-        {tab === 'routines' ? <Routines bot={bot} notify={notify} onChanged={onChanged} /> : null}
-        {tab === 'memory' ? <Memory bot={bot} notify={notify} /> : null}
-        {tab === 'files' ? <Files bot={bot} /> : null}
-        {tab === 'settings' ? <Settings bot={bot} notify={notify} onChanged={onChanged} onDeleted={onDeleted} /> : null}
+      <div className="pane chatwrap">
+        <Chat bot={bot} subscribe={subscribe} notify={notify} items={items} onInbox={onInbox}
+          firstRun={firstRun?.bot === bot.id ? firstRun : null} onFirstRun={onFirstRun} />
+        {details ? <Details bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={() => setEditing(true)} onClose={toggleDetails} /> : null}
       </div>
+      {editing ? <EditBot bot={bot} notify={notify} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} /> : null}
+      {recipe ? <ShareRecipe bot={bot} notify={notify} onClose={() => setRecipe(false)} /> : null}
+      {confirm ? <DeleteBot bot={bot} onClose={() => setConfirm(false)} onDelete={remove} /> : null}
     </>
   );
 }
 
-function Chat({ bot, subscribe, notify, firstRun, onFirstRun }: {
-  bot: Bot; subscribe: Subscribe; notify: (t: string, bad?: boolean) => void; firstRun?: FirstRun | null; onFirstRun?: (f: FirstRun) => void;
+export function DeleteBot({ bot, onClose, onDelete }: { bot: Bot; onClose: () => void; onDelete: () => void }) {
+  return (
+    <Dialog title={`Delete ${bot.name}?`} intro="This removes the bot, its folder and files, its memory, its routines and its inbox. It can't be undone." onClose={onClose}>
+      <div className="foot"><button className="btn ghost" onClick={onClose}>Keep it</button><button className="btn danger" onClick={onDelete}>Delete {bot.name}</button></div>
+    </Dialog>
+  );
+}
+
+const day = (ts: number) => {
+  const d = new Date(ts * 1000);
+  const today = new Date();
+  const y = new Date(); y.setDate(today.getDate() - 1);
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === today.toDateString()) return `Today ${time}`;
+  if (d.toDateString() === y.toDateString()) return `Yesterday ${time}`;
+  return d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+};
+
+function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: {
+  bot: Bot; subscribe: Subscribe; notify: Notify; items: InboxItem[]; onInbox: () => void; firstRun?: FirstRun | null; onFirstRun?: (f: FirstRun) => void;
 }) {
   const [msgs, setMsgs] = useState<Message[]>([]);
   const [sharing, setSharing] = useState<Message | null>(null);
@@ -75,19 +95,18 @@ function Chat({ bot, subscribe, notify, firstRun, onFirstRun }: {
   const firstDone = () => api.firstRunSeen().then((f) => onFirstRun?.(f)).catch(() => {});
   const firstAgain = () => api.startFirstRun().then((f) => onFirstRun?.(f)).catch((e) => notify(e.message, true));
   const [text, setText] = useState('');
-  const [live, setLive] = useState('');
   const end = useRef<HTMLDivElement>(null);
   const working = bot.state.status === 'working' || bot.state.status === 'queued';
+  const asks = items.filter((i) => i.bot === bot.id && i.kind === 'approval' && i.state === 'pending');
 
   const load = useCallback(() => { api.conversation(bot.id).then((r) => setMsgs(r.messages)).catch(() => {}); }, [bot.id]);
-  useEffect(() => { setMsgs([]); setLive(''); load(); }, [load]);
+  useEffect(() => { setMsgs([]); load(); }, [load]);
   useEffect(() => subscribe((ev) => {
     if (!('bot' in ev) || ev.bot !== bot.id) return;
-    if (ev.type === 'message') { setMsgs((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message])); setLive(''); }
-    if (ev.type === 'live') setLive(ev.text);
+    if (ev.type === 'message') setMsgs((m) => (m.some((x) => x.id === ev.message.id) ? m : [...m, ev.message]));
     if (ev.type === 'state' && ev.status !== 'working' && ev.status !== 'queued') load();  // the turn ended: make sure nothing was missed
   }), [subscribe, bot.id, load]);
-  useEffect(() => { end.current?.scrollIntoView?.({ block: 'end' }); }, [msgs, live, bot.state.label]);
+  useEffect(() => { end.current?.scrollIntoView?.({ block: 'end' }); }, [msgs, bot.state.label, asks.length]);
 
   const send = async (value: string) => {
     const t = value.trim();
@@ -95,7 +114,12 @@ function Chat({ bot, subscribe, notify, firstRun, onFirstRun }: {
     setText('');
     try { await api.send(bot.id, t); } catch (e: any) { notify(e.message, true); setText(t); }
   };
+  const answer = async (i: InboxItem, decision: 'allow' | 'deny') => {
+    try { await api.resolve(i.bot, i.id, decision); } catch (e: any) { notify(e.message, true); }
+    onInbox();
+  };
 
+  let lastDay = 0;
   return (
     <div className="chat">
       <div className="msgs">
@@ -108,38 +132,61 @@ function Chat({ bot, subscribe, notify, firstRun, onFirstRun }: {
         ) : null}
         {msgs.length === 0 && !working ? (
           <div className="hello">
-            <p>{bot.name} keeps its notes in its own folder, remembers what you tell it, and asks before it acts for you. Try:</p>
-            {STARTERS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}
+            <Avatar bot={bot} size="xl" status={bot.state.status} />
+            <h2>{bot.name}</h2>
+            <p>{bot.name} keeps its notes in its own folder, remembers what you tell it, and asks before it acts for you.</p>
+            <div className="starters">{STARTERS.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}</div>
           </div>
         ) : null}
-        {msgs.map((m) => m.role === 'user' ? (
-          <div key={m.id} className="msg user">
-            <div className={`said ${m.routine ? 'auto' : ''}`}>{m.content}</div>
-            <div className="when">{m.routine ? 'on schedule' : m.source === 'telegram' ? 'you, from Telegram' : 'you'} · {ago(m.ts)}</div>
-          </div>
-        ) : (
-          <div key={m.id} className="msg bot">
-            {m.steps && m.steps.length ? (
-              <details className="trail">
-                <summary><Icon name="chevron" />{m.steps.length} {m.steps.length === 1 ? 'step' : 'steps'}</summary>
-                <ol>{m.steps.map((s, i) => <li key={i} className={s.ok === false ? 'failed' : ''}>{s.label}</li>)}</ol>
-              </details>
-            ) : null}
-            <Rich text={m.content} className={`text ${m.error ? 'bad' : ''}`} />
-            <div className="when">{bot.name} · {ago(m.ts)}{shareable(m) ? <> · <button className="linkbtn" onClick={() => setSharing(m)}>Share as card</button></> : null}</div>
-            {firstReply?.id === m.id ? (
-              <div className="firstcard">
-                <CardCanvas data={cardData(bot, m.content).data} />
-                <div className="acts">
-                  <button className="btn primary tall" onClick={() => setSharing(m)}><Icon name="share" />Share this card</button>
-                  <button className="btn ghost tall" onClick={firstDone}>Done</button>
-                </div>
+        {msgs.map((m) => {
+          const sep = m.ts - lastDay > 3600 ? <div className="daysep">{day(m.ts)}</div> : null;
+          lastDay = m.ts;
+          return m.role === 'user' ? (
+            <React.Fragment key={m.id}>{sep}
+              <div className="msg user">
+                <div className={`said ${m.routine ? 'auto' : ''}`}>{m.content}</div>
+                {m.routine || m.source === 'telegram' ? <div className="when">{m.routine ? 'on schedule' : 'from Telegram'}</div> : null}
               </div>
-            ) : null}
+            </React.Fragment>
+          ) : (
+            <React.Fragment key={m.id}>{sep}
+              <div className="msg bot">
+                {m.steps && m.steps.length ? (
+                  <details className="trail">
+                    <summary><Icon name="chevron" />{m.steps.length} {m.steps.length === 1 ? 'step' : 'steps'}</summary>
+                    <ol>{m.steps.map((s, i) => <li key={i} className={s.ok === false ? 'failed' : ''}>{s.label}</li>)}</ol>
+                  </details>
+                ) : null}
+                <Rich text={m.content} className={`text ${m.error ? 'bad' : ''}`} />
+                {shareable(m) ? <div className="when"><button className="linkbtn" onClick={() => setSharing(m)}>Share as card</button></div> : null}
+                {firstReply?.id === m.id ? (
+                  <div className="firstcard">
+                    <CardCanvas data={cardData(bot, m.content).data} />
+                    <div className="acts">
+                      <button className="btn primary tall" onClick={() => setSharing(m)}><Icon name="share" />Share this card</button>
+                      <button className="btn ghost tall" onClick={firstDone}>Done</button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </React.Fragment>
+          );
+        })}
+        {asks.map((i) => (
+          <div key={i.id} className="msg bot">
+            <div className="askcard" role="group" aria-label={i.title}>
+              <span className="tag">Needs approval</span>
+              <b>{i.title}</b>
+              <pre>{i.body}</pre>
+              <p>Nothing has been done yet.</p>
+              <div className="acts">
+                <button className="btn primary" onClick={() => answer(i, 'allow')}>Allow once</button>
+                <button className="btn" onClick={() => answer(i, 'deny')}>Deny</button>
+              </div>
+            </div>
           </div>
         ))}
-        {working ? <div className="live" role="status">{bot.state.label || 'Working'}</div> : null}
-        {bot.state.status === 'waiting' ? <div className="live waiting" role="status">Waiting for your answer in the inbox</div> : null}
+        {working ? <div className="live" role="status"><Avatar bot={bot} status="working" />{bot.state.label || 'Working'}</div> : null}
         <div ref={end} />
       </div>
       {sharing ? <ShareCard bot={bot} text={sharing.content} title={typeof sharing.routine === 'string' ? sharing.routine : ''} notify={notify}
@@ -150,171 +197,223 @@ function Chat({ bot, subscribe, notify, firstRun, onFirstRun }: {
             aria-label={`Message ${bot.name}`} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }} />
           {working
-            ? <button className="btn tall" onClick={() => api.stop(bot.id).catch((e) => notify(e.message, true))}><Icon name="stop" />Stop</button>
-            : <button className="btn primary iconbtn" aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="send" /></button>}
+            ? <button className="btn iconbtn" aria-label="Stop" title="Stop" onClick={() => api.stop(bot.id).catch((e) => notify(e.message, true))}><Icon name="stop" /></button>
+            : <button className="btn primary iconbtn" aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="up" /></button>}
         </div>
       </div>
     </div>
   );
 }
 
-// Beside the chat: who the bot is, what it is doing, and the work it does on its own.
-function BotSide({ bot, subscribe, onRoutines }: { bot: Bot; subscribe: Subscribe; onRoutines: () => void }) {
-  const [items, setItems] = useState<Routine[]>([]);
-  const load = useCallback(() => { api.routines(bot.id).then((r) => setItems(r.routines || [])).catch(() => {}); }, [bot.id]);
+// Beside the chat: Details (who it is, its routines and memory) and Library (what it wrote).
+function Details({ bot, subscribe, notify, onChanged, onEdit, onClose }: {
+  bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onClose: () => void;
+}) {
+  const [tab, setTab] = useState<'details' | 'library'>('details');
+  return (
+    <aside className="details" aria-label={`About ${bot.name}`}>
+      <div className="dtabs" role="tablist">
+        {(['details', 'library'] as const).map((t) => (
+          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'details' ? 'Details' : 'Library'}</button>
+        ))}
+        <span className="grow" />
+        <button className="btn ghost iconbtn" aria-label="Close details" onClick={onClose}><Icon name="x" /></button>
+      </div>
+      {tab === 'details'
+        ? <About bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={onEdit} />
+        : <Library bot={bot} />}
+    </aside>
+  );
+}
+
+function About({ bot, subscribe, notify, onChanged, onEdit }: { bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void }) {
+  const [routinesList, setRoutines] = useState<Routine[]>([]);
+  const [open, setOpen] = useState<Routine | null>(null);
+  const [edit, setEdit] = useState<Partial<Routine> | null>(null);
+  const [memory, setMemory] = useState<string | null>(null);
+  const [memOpen, setMemOpen] = useState(false);
+  const load = useCallback(() => { api.routines(bot.id).then((r) => setRoutines(r.routines || [])).catch(() => {}); }, [bot.id]);
   useEffect(load, [load]);
+  useEffect(() => { setMemory(null); api.memory(bot.id).then((r) => setMemory(r.text)).catch(() => setMemory('')); }, [bot.id, memOpen]);
   useEffect(() => subscribe((ev) => { if ('bot' in ev && ev.bot === bot.id && ev.type === 'state' && ev.status === 'idle') load(); }), [subscribe, bot.id, load]);
   const working = bot.state.status === 'working' || bot.state.status === 'queued';
+  const toggle = async (r: Routine) => { try { await api.saveRoutine(bot.id, { ...r, enabled: !r.enabled }); load(); } catch (e: any) { notify(e.message, true); } };
+  const memLines = (memory || '').split('\n').map((l) => l.replace(/^[-*#\s]+/, '').trim()).filter(Boolean);
+
   return (
-    <aside className="botside" aria-label={`About ${bot.name}`}>
-      <div className="who">
-        <Avatar bot={bot} size="lg" status={bot.state.status} />
+    <div className="dbody">
+      <div className="card who">
+        <Avatar bot={bot} size="xl" status={bot.state.status} title={doing(bot)} />
         <b>{bot.name}</b>
         <small>{bot.role || 'Assistant'}</small>
-        <span className={`doing ${working ? 'working' : bot.state.status === 'waiting' ? 'waiting' : ''}`}>
-          {bot.paused ? 'Paused' : working ? bot.state.label || 'Working' : bot.state.status === 'waiting' ? 'Waiting for your yes' : 'Ready'}
-        </span>
+        <span className={`doing ${working ? 'working' : bot.state.status === 'waiting' ? 'waiting' : ''}`}>{doing(bot)}</span>
       </div>
-      <div className="sidehead"><span>Routines</span><button className="linkbtn" onClick={onRoutines}>{items.length ? 'Manage' : 'Add one'}</button></div>
-      {items.length === 0 ? <p className="hint">Nothing on a schedule yet.</p> : (
-        <ul className="routinelist">
-          {items.map((r) => (
-            <li key={r.id} className={r.enabled ? 'on' : ''}>
-              <Icon name={r.enabled ? 'check' : 'pause'} />
-              <span><b>{r.title}</b><small>{r.enabled ? r.when : 'Off'}</small></span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </aside>
+
+      <section>
+        <div className="dhead"><span>Routines</span><button className="btn ghost iconbtn sm" aria-label="New routine" title="New routine" onClick={() => setEdit({ ...BLANK })}><Icon name="plus" /></button></div>
+        {routinesList.length === 0 ? <p className="hint">Nothing on a schedule yet. Add one: every morning, every few hours, or on chosen days.</p> : (
+          <ul className="routinelist">
+            {routinesList.map((r) => (
+              <li key={r.id}>
+                <button className="rname" onClick={() => setOpen(r)}><b>{r.title}</b><small>{r.enabled ? r.when : 'Paused'}</small></button>
+                <button className={`switch ${r.enabled ? 'on' : ''}`} role="switch" aria-checked={r.enabled} aria-label={`${r.title} enabled`} onClick={() => toggle(r)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section>
+        <div className="dhead"><span>Memory</span><button className="linkbtn" onClick={() => setMemOpen(true)}>Edit</button></div>
+        {memory === null ? null : memLines.length ? <ul className="memlist">{memLines.slice(0, 4).map((l, i) => <li key={i}>{l}</li>)}</ul>
+          : <p className="hint">Nothing yet. Tell {bot.name} something worth remembering.</p>}
+      </section>
+
+      <section>
+        <div className="dhead"><span>Bot</span><button className="linkbtn" onClick={onEdit}>Edit</button></div>
+        <dl className="facts">
+          <dt>Model</dt><dd>{bot.provider === 'free' ? 'Mtrini free model' : `${bot.provider}${bot.model ? ` · ${bot.model}` : ''}`}{bot.provider === 'free' ? <span className="free">Free</span> : null}</dd>
+          <dt>Folder</dt><dd className="mono" title={bot.folder}>{bot.folder}</dd>
+        </dl>
+      </section>
+
+      {open ? <RoutineSheet bot={bot} r={routinesList.find((x) => x.id === open.id) || open} notify={notify} onClose={() => setOpen(null)}
+        onEdit={(r) => { setOpen(null); setEdit({ ...r }); }} onChanged={() => { load(); onChanged(); }} /> : null}
+      {edit ? <RoutineEditor bot={bot} value={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); onChanged(); }} /> : null}
+      {memOpen ? <MemoryDialog bot={bot} notify={notify} onClose={() => setMemOpen(false)} /> : null}
+    </div>
+  );
+}
+
+function RoutineSheet({ bot, r, notify, onClose, onEdit, onChanged }: {
+  bot: Bot; r: Routine; notify: Notify; onClose: () => void; onEdit: (r: Routine) => void; onChanged: () => void;
+}) {
+  const [testing, setTesting] = useState(false);
+  const toggle = async () => { try { await api.saveRoutine(bot.id, { ...r, enabled: !r.enabled }); onChanged(); } catch (e: any) { notify(e.message, true); } };
+  const test = async () => {
+    setTesting(true);
+    try { await api.runRoutine(bot.id, r.id); notify(`${bot.name} started "${r.title}". The result lands in the inbox.`); } catch (e: any) { notify(e.message, true); }
+    setTesting(false);
+  };
+  const remove = async () => { await api.removeRoutine(bot.id, r.id).catch(() => {}); onChanged(); onClose(); };
+  return (
+    <Dialog title={r.title} onClose={onClose}>
+      <div className="field"><span className="label">Instruction</span><pre className="instr">{r.prompt}</pre></div>
+      <div className="field"><span className="label">When to run</span>
+        <div>{r.enabled ? r.when : 'Paused'}{r.enabled && r.nextRun ? <span className="hint"> · next {until(r.nextRun)}</span> : null}</div>
+        {r.lastRun ? <small>Last ran {ago(r.lastRun)}{r.lastResult ? `: ${r.lastResult}` : ''}</small> : null}</div>
+      <div className="foot">
+        <button className="btn danger" style={{ marginRight: 'auto' }} onClick={remove}><Icon name="trash" />Delete routine</button>
+        <button className="btn" onClick={toggle}>{r.enabled ? 'Pause' : 'Resume'}</button>
+        <button className="btn" disabled={testing} onClick={test}>{testing ? 'Running…' : 'Test'}</button>
+        <button className="btn primary" onClick={() => onEdit(r)}>Edit</button>
+      </div>
+    </Dialog>
   );
 }
 
 const BLANK: Partial<Routine> = { title: '', prompt: '', kind: 'daily', time: '09:00', minutes: 60, days: [0, 1, 2, 3, 4], enabled: true };
 
-function Routines({ bot, notify, onChanged }: { bot: Bot; notify: (t: string, bad?: boolean) => void; onChanged: () => void }) {
-  const [items, setItems] = useState<Routine[]>([]);
-  const [edit, setEdit] = useState<Partial<Routine> | null>(null);
+function RoutineEditor({ bot, value, onClose, onSaved }: { bot: Bot; value: Partial<Routine>; onClose: () => void; onSaved: () => void }) {
+  const [edit, setEdit] = useState(value);
   const [err, setErr] = useState('');
-  const load = useCallback(() => { api.routines(bot.id).then((r) => setItems(r.routines || [])).catch(() => {}); }, [bot.id]);
-  useEffect(load, [load]);
-
-  const save = async () => {
-    if (!edit) return;
-    try { await api.saveRoutine(bot.id, edit); setEdit(null); setErr(''); load(); onChanged(); } catch (e: any) { setErr(e.message); }
-  };
-  const toggle = async (r: Routine) => { try { await api.saveRoutine(bot.id, { ...r, enabled: !r.enabled }); load(); } catch (e: any) { notify(e.message, true); } };
-  const run = async (r: Routine) => { try { await api.runRoutine(bot.id, r.id); notify(`${bot.name} started "${r.title}". The result lands in the inbox.`); } catch (e: any) { notify(e.message, true); } };
-  const remove = async (r: Routine) => { await api.removeRoutine(bot.id, r.id).catch(() => {}); load(); onChanged(); };
-
+  const save = async () => { try { await api.saveRoutine(bot.id, edit); onSaved(); } catch (e: any) { setErr(e.message); } };
   return (
-    <div className="wrap">
-      <p className="lead">Work {bot.name} does on a schedule while Mtrini Bots is open. Each run reports to your inbox.</p>
-      <div className="table">
-        {items.map((r) => (
-          <div className="item" key={r.id}>
-            <button className={`switch ${r.enabled ? 'on' : ''}`} role="switch" aria-checked={r.enabled} aria-label={`${r.title} enabled`} onClick={() => toggle(r)} />
-            <div className="grow">
-              <b>{r.title}</b>
-              <small>{r.when}{r.enabled ? ` · next ${until(r.nextRun)}` : ' · off'}{r.lastRun ? ` · last ran ${ago(r.lastRun)}` : ''}</small>
-              {r.lastResult ? <small className="last">{r.lastResult}</small> : null}
-            </div>
-            <button className="btn ghost" onClick={() => run(r)}>Run now</button>
-            <button className="btn ghost" onClick={() => { setEdit({ ...r }); setErr(''); }}>Edit</button>
-            <button className="btn ghost iconbtn" aria-label={`Delete ${r.title}`} onClick={() => remove(r)}><Icon name="trash" /></button>
-          </div>
-        ))}
+    <Dialog title={edit.id ? 'Edit routine' : 'New routine'} intro={`What should ${bot.name} do, and when? It runs while this computer is on, and reports to your inbox.`} onClose={onClose}>
+      <div className="field"><label htmlFor="r-title">Name</label>
+        <input id="r-title" value={edit.title || ''} onChange={(e) => setEdit({ ...edit, title: e.target.value })} placeholder="Morning briefing" /></div>
+      <div className="field"><label htmlFor="r-prompt">Instruction</label>
+        <textarea id="r-prompt" value={edit.prompt || ''} onChange={(e) => setEdit({ ...edit, prompt: e.target.value })}
+          placeholder="Search the web for news on my topics and report only what is new." /></div>
+      <div className="row">
+        <div className="field"><label htmlFor="r-kind">When to run</label>
+          <select id="r-kind" value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value as Routine['kind'] })}>
+            <option value="daily">Every day</option><option value="weekly">On chosen days</option><option value="interval">Every few minutes or hours</option>
+          </select></div>
+        {edit.kind === 'interval'
+          ? <div className="field"><label htmlFor="r-min">Every (minutes)</label>
+            <input id="r-min" type="number" min={5} value={edit.minutes ?? 60} onChange={(e) => setEdit({ ...edit, minutes: Number(e.target.value) })} /></div>
+          : <div className="field"><label htmlFor="r-time">At</label>
+            <input id="r-time" type="time" value={edit.time || '09:00'} onChange={(e) => setEdit({ ...edit, time: e.target.value })} /></div>}
       </div>
-      <div className="bar" style={{ marginTop: 16 }}>
-        <button className="btn" onClick={() => { setEdit({ ...BLANK }); setErr(''); }}><Icon name="plus" />New routine</button>
-        {items.length === 0 ? <span className="hint">None yet: every morning, every few hours, or on chosen days.</span> : null}
+      {edit.kind === 'weekly' ? (
+        <div className="field"><span className="label">Days</span>
+          <div className="days">{DAYS.map((d, i) => {
+            const on = (edit.days || []).includes(i);
+            return <button key={d} type="button" className={on ? 'on' : ''} aria-pressed={on}
+              onClick={() => setEdit({ ...edit, days: on ? (edit.days || []).filter((x) => x !== i) : [...(edit.days || []), i] })}>{d}</button>;
+          })}</div></div>
+      ) : null}
+      {err ? <div className="err" role="alert">{err}</div> : null}
+      <div className="foot"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save}>Save routine</button></div>
+    </Dialog>
+  );
+}
+
+function MemoryDialog({ bot, notify, onClose }: { bot: Bot; notify: Notify; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const [saved, setSaved] = useState('');
+  useEffect(() => { api.memory(bot.id).then((r) => { setText(r.text); setSaved(r.text); }).catch(() => {}); }, [bot.id]);
+  const save = async () => { try { await api.saveMemory(bot.id, text); notify('Memory saved'); onClose(); } catch (e: any) { notify(e.message, true); } };
+  return (
+    <Dialog title="Memory" className="wide" intro={`What ${bot.name} keeps between conversations. A plain text file: read it, fix it, or delete lines. Secrets are refused.`} onClose={onClose}>
+      <textarea className="memory" aria-label={`${bot.name}'s memory`} value={text} onChange={(e) => setText(e.target.value)}
+        placeholder={`Nothing yet. Tell ${bot.name} something worth remembering, or write it here.`} />
+      <div className="foot"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={text === saved} onClick={save}>Save memory</button></div>
+    </Dialog>
+  );
+}
+
+type FileRow = { path: string; size: number; modified: number };
+const KIND: Record<string, string[]> = { Pages: ['md', 'html', 'txt'], Data: ['json', 'csv', 'tsv', 'xlsx'], Media: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'mp3', 'mp4', 'pdf'] };
+
+function Library({ bot }: { bot: Bot }) {
+  const [files, setFiles] = useState<FileRow[] | null>(null);
+  const [filter, setFilter] = useState('All');
+  const [open, setOpen] = useState<{ path: string; text: string; binary?: boolean } | null>(null);
+  useEffect(() => { setFiles(null); api.files(bot.id).then((r) => setFiles(r.files)).catch(() => setFiles([])); }, [bot.id]);
+  if (files === null) return <div className="dbody" />;
+  const ext = (p: string) => (p.split('.').pop() || '').toLowerCase();
+  const shown = [...files].filter((f) => filter === 'All' || (KIND[filter] || []).includes(ext(f.path))).sort((a, b) => b.modified - a.modified);
+  const now = Date.now() / 1000;
+  const groups: [string, FileRow[]][] = [
+    ['Today', shown.filter((f) => now - f.modified < 86400)],
+    ['This week', shown.filter((f) => now - f.modified >= 86400 && now - f.modified < 7 * 86400)],
+    ['Older', shown.filter((f) => now - f.modified >= 7 * 86400)],
+  ];
+  return (
+    <div className="dbody">
+      <div className="chips" role="group" aria-label="Show">
+        {['All', 'Pages', 'Data', 'Media'].map((k) => <button key={k} className={filter === k ? 'on' : ''} aria-pressed={filter === k} onClick={() => setFilter(k)}>{k}</button>)}
       </div>
-      {edit ? (
-        <Dialog title={edit.id ? 'Edit routine' : 'New routine'} intro={`What should ${bot.name} do, and when?`} onClose={() => setEdit(null)}>
-          <div className="field"><label htmlFor="r-title">Name</label>
-            <input id="r-title" value={edit.title || ''} onChange={(e) => setEdit({ ...edit, title: e.target.value })} placeholder="Morning briefing" /></div>
-          <div className="field"><label htmlFor="r-prompt">What to do</label>
-            <textarea id="r-prompt" value={edit.prompt || ''} onChange={(e) => setEdit({ ...edit, prompt: e.target.value })}
-              placeholder="Search the web for news on my topics and report only what is new." /></div>
-          <div className="row">
-            <div className="field"><label htmlFor="r-kind">Repeat</label>
-              <select id="r-kind" value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value as Routine['kind'] })}>
-                <option value="daily">Every day</option><option value="weekly">On chosen days</option><option value="interval">Every few minutes or hours</option>
-              </select></div>
-            {edit.kind === 'interval'
-              ? <div className="field"><label htmlFor="r-min">Every (minutes)</label>
-                <input id="r-min" type="number" min={5} value={edit.minutes ?? 60} onChange={(e) => setEdit({ ...edit, minutes: Number(e.target.value) })} /></div>
-              : <div className="field"><label htmlFor="r-time">At</label>
-                <input id="r-time" type="time" value={edit.time || '09:00'} onChange={(e) => setEdit({ ...edit, time: e.target.value })} /></div>}
-          </div>
-          {edit.kind === 'weekly' ? (
-            <div className="field"><span className="label">Days</span>
-              <div className="days">{DAYS.map((d, i) => {
-                const on = (edit.days || []).includes(i);
-                return <button key={d} type="button" className={on ? 'on' : ''} aria-pressed={on}
-                  onClick={() => setEdit({ ...edit, days: on ? (edit.days || []).filter((x) => x !== i) : [...(edit.days || []), i] })}>{d}</button>;
-              })}</div></div>
-          ) : null}
-          {err ? <div className="err" role="alert">{err}</div> : null}
-          <div className="foot"><button className="btn ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn primary" onClick={save}>Save routine</button></div>
+      {files.length === 0 ? <p className="hint">Nothing in {bot.name}'s folder yet. Notes, drafts and results it writes show up here.</p> : null}
+      {groups.filter(([, g]) => g.length).map(([name, g]) => (
+        <section key={name}>
+          <div className="dhead"><span>{name}</span></div>
+          {g.map((f) => (
+            <button key={f.path} className="filerow" onClick={() => api.file(bot.id, f.path).then(setOpen).catch(() => {})}>
+              <Icon name="file" /><span><b>{f.path}</b><small>{f.size < 1024 ? `${f.size} B` : `${Math.round(f.size / 1024)} KB`} · {ago(f.modified)}</small></span>
+            </button>
+          ))}
+        </section>
+      ))}
+      <p className="hint mono" title={bot.folder}>{bot.folder}</p>
+      {open ? (
+        <Dialog title={open.path} className="wide" onClose={() => setOpen(null)}>
+          {open.binary ? <p className="hint">This file is not text. Open it from {bot.folder}</p> : <pre className="file">{open.text}</pre>}
         </Dialog>
       ) : null}
     </div>
   );
 }
 
-function Memory({ bot, notify }: { bot: Bot; notify: (t: string, bad?: boolean) => void }) {
-  const [text, setText] = useState('');
-  const [saved, setSaved] = useState('');
-  useEffect(() => { api.memory(bot.id).then((r) => { setText(r.text); setSaved(r.text); }).catch(() => {}); }, [bot.id]);
-  const save = async () => { try { await api.saveMemory(bot.id, text); setSaved(text); notify('Memory saved'); } catch (e: any) { notify(e.message, true); } };
-  return (
-    <div className="wrap">
-      <p className="lead">What {bot.name} keeps between conversations. It is a plain text file: read it, fix it, or delete lines. Secrets are refused.</p>
-      <textarea className="memory" aria-label={`${bot.name}'s memory`} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder={`Nothing yet. Tell ${bot.name} something worth remembering, or write it here.`} />
-      <div className="foot" style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
-        <button className="btn primary" disabled={text === saved} onClick={save}>Save memory</button>
-      </div>
-    </div>
-  );
-}
-
-function Files({ bot }: { bot: Bot }) {
-  const [files, setFiles] = useState<{ path: string; size: number; modified: number }[]>([]);
-  const [open, setOpen] = useState<{ path: string; text: string; binary?: boolean } | null>(null);
-  useEffect(() => { setOpen(null); api.files(bot.id).then((r) => setFiles(r.files)).catch(() => {}); }, [bot.id]);
-  if (files.length === 0) {
-    return <p className="blank">Nothing in {bot.name}'s folder yet. Notes, drafts and results it writes show up here. On this computer: <span className="mono">{bot.folder}</span></p>;
-  }
-  return (
-    <div className="split">
-      <div className="list">
-        {files.map((f) => (
-          <button key={f.path} className={`filerow ${open?.path === f.path ? 'on' : ''}`} onClick={() => api.file(bot.id, f.path).then(setOpen).catch(() => {})}>
-            {f.path}<small>{f.size < 1024 ? `${f.size} B` : `${Math.round(f.size / 1024)} KB`} · {ago(f.modified)}</small>
-          </button>
-        ))}
-      </div>
-      <div className="view">
-        {open ? (open.binary ? <p className="hint">This file is not text. Open it from {bot.folder}</p> : <pre className="file">{open.text}</pre>)
-          : <p className="hint">Pick a file to read it. Folder: {bot.folder}</p>}
-      </div>
-    </div>
-  );
-}
-
-function Settings({ bot, notify, onChanged, onDeleted }: { bot: Bot; notify: (t: string, bad?: boolean) => void; onChanged: () => void; onDeleted: () => void }) {
-  const [form, setForm] = useState({ name: bot.name, role: bot.role, instructions: bot.instructions, provider: bot.provider, model: bot.model, color: bot.color, mascot: bot.mascot });
-  const [confirm, setConfirm] = useState(false);
-  const [recipe, setRecipe] = useState(false);
-  useEffect(() => { setForm({ name: bot.name, role: bot.role, instructions: bot.instructions, provider: bot.provider, model: bot.model, color: bot.color, mascot: bot.mascot }); }, [bot.id]);
+function EditBot({ bot, notify, onClose, onSaved }: { bot: Bot; notify: Notify; onClose: () => void; onSaved: () => void }) {
+  const [form, setForm] = useState({ name: bot.name, role: bot.role, instructions: bot.instructions, provider: bot.provider, model: bot.model, color: bot.color, mascot: shapeKey(bot.mascot) });
   const dirty = (Object.keys(form) as (keyof typeof form)[]).some((k) => form[k] !== (bot as any)[k]);
-  const save = async () => { try { await api.update(bot.id, form); notify('Saved'); onChanged(); } catch (e: any) { notify(e.message, true); } };
-  const fresh = async () => { try { await api.newConversation(bot.id); notify(`${bot.name} starts a new conversation. Its memory and files are kept.`); onChanged(); } catch (e: any) { notify(e.message, true); } };
-  const remove = async () => { try { await api.remove(bot.id); onDeleted(); } catch (e: any) { notify(e.message, true); } };
+  const save = async () => { try { await api.update(bot.id, form); notify('Saved'); onSaved(); } catch (e: any) { notify(e.message, true); } };
   return (
-    <div className="wrap">
+    <Dialog title="Edit bot" onClose={onClose}>
+      <FacePicker name={form.name} mascot={form.mascot} color={form.color} onChange={(mascot, color) => setForm({ ...form, mascot, color })} />
       <div className="row">
         <div className="field"><label htmlFor="s-name">Name</label><input id="s-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
         <div className="field"><label htmlFor="s-role">Role</label><input id="s-role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} placeholder="Researcher" /></div>
@@ -322,45 +421,33 @@ function Settings({ bot, notify, onChanged, onDeleted }: { bot: Bot; notify: (t:
       <div className="field"><label htmlFor="s-instr">Standing instructions</label>
         <textarea id="s-instr" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} placeholder="What this bot is for, and how you like things done." />
         <small>Changes apply from the next new conversation.</small></div>
-      <ModelPicker provider={form.provider} model={form.model} onChange={(provider, model) => setForm({ ...form, provider, model })} />
-      <div className="field"><span className="label">Mascot</span>
-        <MascotPicker mascot={form.mascot} color={form.color} onChange={(mascot, color) => setForm({ ...form, mascot, color })} /></div>
-      <div className="bar">
-        <button className="btn primary tall" disabled={!dirty} onClick={save}>Save changes</button>
-        <span style={{ flex: 1 }} />
-        <button className="btn" onClick={() => setRecipe(true)}><Icon name="share" />Share recipe</button>
-        <button className="btn" onClick={fresh}>New conversation</button>
-        <button className="btn danger" onClick={() => setConfirm(true)}><Icon name="trash" />Delete bot</button>
+      <ModelPicker provider={form.provider} model={form.model} onChange={(provider, model) => setForm((f) => ({ ...f, provider, model }))} />
+      <div className="foot"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!dirty} onClick={save}>Save changes</button></div>
+    </Dialog>
+  );
+}
+
+export const COLORS = ['#4f8df7', '#f0892b', '#14b8a6', '#e5484d', '#ec4899', '#8b5cf6', '#f5a524', '#8d5a3c'];
+
+// The face of a bot: a big preview, then its shape and colour.
+export function FacePicker({ name, mascot, color, onChange }: { name: string; mascot: string; color: string; onChange: (mascot: string, color: string) => void }) {
+  return (
+    <div className="face">
+      <Avatar bot={{ name, color, mascot }} size="xl" status="idle" />
+      <div className="grow">
+        <div className="shapes" role="group" aria-label="Shape">
+          {MASCOT_NAMES.map((m) => (
+            <button key={m} type="button" className={m === mascot ? 'on' : ''} aria-pressed={m === mascot} aria-label={SHAPES[m].label} title={SHAPES[m].label} onClick={() => onChange(m, color)}>
+              <Avatar bot={{ name: m, color, mascot: m }} />
+            </button>
+          ))}
+        </div>
+        <div className="swatches" role="group" aria-label="Colour">
+          {COLORS.map((c) => <button key={c} type="button" className={c === color ? 'on' : ''} style={{ background: c }} aria-label={`Colour ${c}`} aria-pressed={c === color} onClick={() => onChange(mascot, c)} />)}
+        </div>
       </div>
-      {recipe ? <ShareRecipe bot={bot} notify={notify} onClose={() => setRecipe(false)} /> : null}
-      {confirm ? (
-        <Dialog title={`Delete ${bot.name}?`} intro="This removes the bot, its folder and files, its memory, its routines and its inbox. It can't be undone." onClose={() => setConfirm(false)}>
-          <div className="foot"><button className="btn ghost" onClick={() => setConfirm(false)}>Keep it</button><button className="btn danger" onClick={remove}>Delete {bot.name}</button></div>
-        </Dialog>
-      ) : null}
     </div>
   );
-}
-
-const COLORS = ['#5ad1e6', '#f0892b', '#26b97a', '#8a5cf5', '#e5505b', '#e2b93b', '#4f8df7', '#d86ad0'];
-
-export function MascotPicker({ mascot, color, onChange }: { mascot: string; color: string; onChange: (mascot: string, color: string) => void }) {
-  return (
-    <>
-      <div className="mascots" role="group" aria-label="Mascot">
-        {MASCOT_NAMES.map((m) => (
-          <button key={m} type="button" className={m === mascot ? 'on' : ''} aria-pressed={m === mascot} aria-label={m} title={m} onClick={() => onChange(m, color)}>
-            <Avatar bot={{ name: m, color, mascot: m }} size="md" />
-          </button>
-        ))}
-      </div>
-      <Swatches value={color} onChange={(c) => onChange(mascot, c)} />
-    </>
-  );
-}
-
-export function Swatches({ value, onChange }: { value: string; onChange: (c: string) => void }) {
-  return <div className="swatches">{COLORS.map((c) => <button key={c} type="button" className={c === value ? 'on' : ''} style={{ background: c }} aria-label={`Colour ${c}`} aria-pressed={c === value} onClick={() => onChange(c)} />)}</div>;
 }
 
 export function ModelPicker({ provider, model, onChange }: { provider: string; model: string; onChange: (provider: string, model: string) => void }) {

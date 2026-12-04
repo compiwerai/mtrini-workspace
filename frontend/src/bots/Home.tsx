@@ -4,7 +4,7 @@ import { Avatar, Icon } from './parts';
 import { PixelField } from './PixelField';
 
 type Notify = (text: string, bad?: boolean) => void;
-const PALETTE = ['#5ad1e6', '#f0892b', '#26b97a', '#8a5cf5', '#e5505b', '#e2b93b', '#4f8df7', '#d86ad0'];
+const PALETTE = ['#4f8df7', '#f0892b', '#14b8a6', '#e5484d', '#ec4899', '#8b5cf6', '#f5a524', '#8d5a3c'];
 
 // One tap: the prompt goes to the bot that does that job. `send: false` fills the box so you finish the sentence.
 export const QUICK: { label: string; job: string; text: string; send: boolean }[] = [

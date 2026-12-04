@@ -23,6 +23,7 @@ let calls: Call[] = [];
 let bots: any[] = [];
 
 beforeEach(() => {
+  localStorage.clear();
   calls = [];
   bots = [bot('atlas', 'Atlas', 'Chief of staff'), bot('scout', 'Scout', 'Researcher', { unread: 2 }), bot('quill', 'Quill', 'Writer')];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo, init?: RequestInit) => {
@@ -114,6 +115,20 @@ describe('Home', () => {
     fireEvent.keyDown(find, { key: 'Enter' });
     expect(await screen.findByLabelText('Message Atlas')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Scout' })).toBeTruthy();  // the list is whole again
+  });
+
+  it('pins and hides bots from a right-click, and Ctrl+2 opens the second one', async () => {
+    render(<BotsApp />);
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'Quill' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Pin to top' }));
+    expect(document.querySelector('.rosterrow')?.getAttribute('aria-label')).toBe('Quill');
+    fireEvent.contextMenu(screen.getByRole('button', { name: 'Scout' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide from sidebar' }));
+    expect(screen.queryByRole('button', { name: 'Scout' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Hidden bots/ }));
+    expect(screen.getByRole('button', { name: 'Scout' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: '2', ctrlKey: true });
+    expect(await screen.findByLabelText('Message Atlas')).toBeTruthy();  // Quill is pinned first, Atlas second
   });
 
   it('adds a ready-made bot in one click and opens it', async () => {
