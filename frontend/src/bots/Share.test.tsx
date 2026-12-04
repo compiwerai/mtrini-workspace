@@ -133,6 +133,7 @@ describe('sharing in the app', () => {
     state.bots = [bot()];
     state.inbox = [{ id: 'b1', bot: 'scout', botName: 'Scout', botColor: '#f0892b', botMascot: 'fennec', kind: 'briefing', title: "What's new", body: '- One\n- Two', ts: 10, read: true }];
     render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: /Inbox/ }));
     fireEvent.click(await screen.findByRole('button', { name: /What's new/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Share as card' }));
     expect((await screen.findByLabelText('Headline') as HTMLInputElement).value).toBe('Scout found 2 things for you');
@@ -142,7 +143,7 @@ describe('sharing in the app', () => {
   it('shares a bot as a recipe link', async () => {
     state.bots = [bot()];
     render(<BotsApp />);
-    fireEvent.click(await screen.findByRole('button', { name: /Scout/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Share recipe' }));
     await waitFor(() => expect((screen.getByLabelText('Recipe link') as HTMLInputElement).value).toBe('https://compiwer.ai/bots/r#eyJtdHJpbmlCb3QiOjF9'));

@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ago, api, listen, type Background, type Bot, type BotEvent, type FirstRun, type InboxItem, type Telegram, type Template } from './api';
 import { BotView, MascotPicker, ModelPicker } from './BotView';
 import { Avatar, Dialog, Icon, Rich } from './parts';
+import { Home } from './Home';
 import { ImportRecipe, ShareCard } from './Share';
 
-type View = { kind: 'inbox' } | { kind: 'bot'; id: string };
+type View = { kind: 'home' } | { kind: 'inbox' } | { kind: 'bot'; id: string };
 const waiting = (i: InboxItem) => i.kind === 'approval' && i.state === 'pending';
 const CREW: [string, string, string][] = [['Atlas', '#5ad1e6', 'camel'], ['Scout', '#f0892b', 'fennec'], ['Sentinel', '#26b97a', 'owl'],
   ['Quill', '#8a5cf5', 'stork'], ['Bazaar', '#e5505b', 'cat'], ['Sage', '#e2b93b', 'tortoise'], ['Herald', '#4f8df7', 'parrot'], ['Patch', '#d86ad0', 'beetle']];
@@ -14,7 +15,8 @@ export default function BotsApp() {
   const [loaded, setLoaded] = useState(false);
   const [hasBrowser, setHasBrowser] = useState(true);
   const [items, setItems] = useState<InboxItem[]>([]);
-  const [view, setView] = useState<View>({ kind: 'inbox' });
+  const [view, setView] = useState<View>({ kind: 'home' });
+  const search = useRef<HTMLInputElement>(null);
   // Live events go to whoever subscribed, one by one. (Keeping only "the latest event" in state loses
   // all but the last when several arrive together.)
   const subs = useRef(new Set<(ev: BotEvent) => void>());
@@ -60,6 +62,19 @@ export default function BotsApp() {
     return () => { close(); window.clearInterval(poll); };
   }, [loadBots, loadInbox]);
 
+  // Ctrl+K (Cmd+K): find a bot from anywhere
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setView({ kind: 'home' });
+        window.setTimeout(() => search.current?.focus());
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const unread = items.filter((i) => !i.read).length;
   const current = view.kind === 'bot' ? bots.find((b) => b.id === view.id) : undefined;
   useEffect(() => { document.title = unread ? `(${unread}) Mtrini Bots` : 'Mtrini Bots'; }, [unread]);
@@ -68,6 +83,9 @@ export default function BotsApp() {
     <div className="app">
       <aside className="side">
         <div className="brand"><img src="/bots.png" alt="" /><b>Mtrini Bots</b></div>
+        <button className={`navrow ${view.kind === 'home' ? 'on' : ''}`} title="Home" onClick={() => setView({ kind: 'home' })}>
+          <Icon name="home" /><span className="grow">Home</span>
+        </button>
         <button className={`navrow ${view.kind === 'inbox' ? 'on' : ''}`} title="Inbox" onClick={() => setView({ kind: 'inbox' })}>
           <Icon name="inbox" /><span className="grow">Inbox</span>{unread ? <span className="count" aria-label={`${unread} unread`}>{unread}</span> : null}
         </button>
@@ -97,7 +115,10 @@ export default function BotsApp() {
       </aside>
 
       <main className="main">
-        {view.kind === 'inbox' || !current ? (
+        {view.kind === 'home' || (view.kind === 'bot' && !current) ? (
+          <Home bots={bots} items={items} loaded={loaded} openBot={(id) => setView({ kind: 'bot', id })} notify={notify} searchRef={search}
+            onImport={() => setImporting(true)} onCreated={(b) => loadBots().then(() => setView({ kind: 'bot', id: b.id }))} />
+        ) : view.kind === 'inbox' || !current ? (
           <Inbox items={items} bots={bots} loaded={loaded} onNew={() => setCreating(true)} onImport={() => setImporting(true)} reload={() => { loadInbox(); loadBots(); }}
             openBot={(id) => setView({ kind: 'bot', id })} notify={notify} />
         ) : (

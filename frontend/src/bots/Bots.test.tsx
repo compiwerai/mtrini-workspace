@@ -68,6 +68,7 @@ describe('Mtrini Bots', () => {
       { id: 'a1', bot: 'scout', botName: 'Scout', botColor: '#5ad1e6', kind: 'approval', title: 'Scout wants to: send the form', body: 'In its browser, on element [3].', ts: 5, read: false, state: 'pending' },
     ];
     render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: /Inbox/ }));
     expect(await screen.findByText('Needs you')).toBeTruthy();
     const titles = [...document.querySelectorAll('.mailrow .t b')].map((b) => b.textContent);
     expect(titles).toEqual(['Scout wants to: send the form', 'What\'s new']);
@@ -86,7 +87,7 @@ describe('Mtrini Bots', () => {
       { id: 'm2', role: 'assistant', content: 'Here is **one** thing: https://example.com', ts: 2, steps: [{ tool: 'web_search', label: 'Searched the web: news', ok: true }] },
     ];
     render(<BotsApp />);
-    fireEvent.click(await screen.findByRole('button', { name: /Scout/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
     expect(await screen.findByText('What is new?')).toBeTruthy();
     expect(screen.getByText('1 step')).toBeTruthy();
     expect(screen.getByText('Searched the web: news')).toBeTruthy();
@@ -104,7 +105,7 @@ describe('Mtrini Bots', () => {
     vi.stubGlobal('EventSource', class { onmessage = null; onerror = null; constructor() { stream = this as any; } close() {} });
     state.bots = [bot()];
     render(<BotsApp />);
-    fireEvent.click(await screen.findByRole('button', { name: /Scout/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
     await screen.findByLabelText('Message Scout');
     const emit = (ev: unknown) => stream!.onmessage!({ data: JSON.stringify(ev) });
     act(() => {
