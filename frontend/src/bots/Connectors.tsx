@@ -1,0 +1,184 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, type Bot, type Connector, type Preset } from './api';
+import { Dialog, Icon } from './parts';
+
+type Notify = (t: string, bad?: boolean) => void;
+const onFor = (c: Connector, bid: string) => c.bots === 'all' || c.bots.includes(bid);
+const who = (c: Connector, bots: Bot[]) => (c.bots === 'all' ? 'All bots'
+  : c.bots.length === 0 ? 'No bot yet' : bots.filter((b) => c.bots.includes(b.id)).map((b) => b.name).join(', '));
+
+export function useConnectors() {
+  const [data, setData] = useState<{ connectors: Connector[]; catalog: Preset[] } | null>(null);
+  const load = useCallback(() => api.connectors().then((r) => setData({ connectors: r.connectors || [], catalog: r.catalog || [] })).catch(() => setData({ connectors: [], catalog: [] })), []);
+  useEffect(() => { load(); }, [load]);
+  return { data, load };
+}
+
+// Settings → Connectors: the MCP servers your bots can use, and ready-made ones to add.
+export function ConnectorsPane({ bots, notify, onTelegram, telegramOn }: { bots: Bot[]; notify: Notify; onTelegram: () => void; telegramOn: boolean }) {
+  const { data, load } = useConnectors();
+  const [adding, setAdding] = useState<Preset | 'custom' | 'json' | null>(null);
+  const [tested, setTested] = useState<Record<string, { tools: { name: string; description: string }[]; error: string } | 'busy'>>({});
+  if (!data) return null;
+  const toggle = async (c: Connector) => { try { await api.updateConnector(c.name, { enabled: !c.enabled }); load(); } catch (e: any) { notify(e.message, true); } };
+  const test = async (c: Connector) => {
+    setTested((t) => ({ ...t, [c.name]: 'busy' }));
+    try { const r = await api.testConnector(c.name); setTested((t) => ({ ...t, [c.name]: r })); }
+    catch (e: any) { setTested((t) => ({ ...t, [c.name]: { tools: [], error: e.message } })); }
+  };
+  const remove = async (c: Connector) => { await api.removeConnector(c.name).catch(() => {}); load(); notify(`${c.title} removed. Its keys are gone from this computer.`); };
+  return (
+    <>
+      <p className="lead">Connectors are MCP servers: they give your bots new tools, like GitHub, Notion or a folder on this PC. A bot asks you before it uses one.</p>
+      <h3>Your connectors</h3>
+      {data.connectors.length === 0 ? <p className="hint">None yet. Add one below.</p> : null}
+      {data.connectors.map((c) => {
+        const t = tested[c.name];
+        return (
+          <div key={c.name} className="setting conn">
+            <span className="cicon" aria-hidden="true">{(c.title || c.name).charAt(0).toUpperCase()}</span>
+            <div className="grow">
+              <b>{c.title || c.name}</b>
+              <small>{c.transport === 'http' ? c.url : [c.command, ...(c.args || [])].join(' ')}</small>
+              <small>{who(c, bots)}{c.secrets.some((s) => !s.set) ? ' · a key is missing' : ''}{!c.ready ? ` · ${c.command} is not installed` : ''}</small>
+              {t === 'busy' ? <small>Starting it…</small> : t ? (t.error ? <small className="bad">{t.error}</small>
+                : <small className="good">Works: {t.tools.length} {t.tools.length === 1 ? 'tool' : 'tools'}{t.tools.length ? ` (${t.tools.slice(0, 4).map((x) => x.name).join(', ')}${t.tools.length > 4 ? '…' : ''})` : ''}</small>) : null}
+            </div>
+            <button className="btn" onClick={() => test(c)} disabled={t === 'busy'}>Test</button>
+            <button className="btn ghost iconbtn" aria-label={`Remove ${c.title || c.name}`} onClick={() => remove(c)}><Icon name="trash" /></button>
+            <button className={`switch ${c.enabled ? 'on' : ''}`} role="switch" aria-checked={c.enabled} aria-label={`${c.title || c.name} on`} onClick={() => toggle(c)} />
+          </div>
+        );
+      })}
+
+      <h3>Add a connector</h3>
+      <div className="catalog">
+        {data.catalog.map((p) => (
+          <div key={p.key} className="preset">
+            <span className="cicon" aria-hidden="true">{p.title.charAt(0)}</span>
+            <div className="grow"><b>{p.title}</b><small>{p.blurb}</small>
+              {!p.available ? <small>Needs <a href={p.needsUrl} target="_blank" rel="noreferrer noopener">{p.needsName}</a> on this computer.</small> : null}</div>
+            <button className="btn" disabled={p.added || !p.available} aria-label={`Add ${p.title}`} onClick={() => setAdding(p)}>{p.added ? 'Added' : 'Add'}</button>
+          </div>
+        ))}
+        <div className="preset">
+          <span className="cicon" aria-hidden="true"><Icon name="phone" /></span>
+          <div className="grow"><b>Telegram</b><small>Text your bots from your phone and approve with a tap.</small></div>
+          <button className="btn" onClick={onTelegram}>{telegramOn ? 'Connected' : 'Set up'}</button>
+        </div>
+      </div>
+      <div className="bar">
+        <button className="btn" onClick={() => setAdding('custom')}><Icon name="plus" />Your own server</button>
+        <button className="btn ghost" onClick={() => setAdding('json')}>Paste a config</button>
+      </div>
+      {adding ? <AddConnector what={adding} bots={bots} onClose={() => setAdding(null)} onAdded={(text) => { setAdding(null); load(); notify(text); }} /> : null}
+    </>
+  );
+}
+
+function AddConnector({ what, bots, onClose, onAdded }: { what: Preset | 'custom' | 'json'; bots: Bot[]; onClose: () => void; onAdded: (t: string) => void }) {
+  const preset = typeof what === 'object' ? what : null;
+  const [form, setForm] = useState({ name: preset?.name || '', transport: preset?.transport || 'stdio', command: '', args: '', url: '', token: '', folder: '', json: '' });
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [envText, setEnvText] = useState('');
+  const [scope, setScope] = useState<'all' | string[]>('all');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true); setErr('');
+    try {
+      if (what === 'json') {
+        const r = await api.importConnectors(form.json, scope);
+        if (!r.added.length) throw new Error(r.errors.join(' ') || 'Nothing to add.');
+        onAdded(`Added ${r.added.map((c) => c.title || c.name).join(', ')}.${r.errors.length ? ` Skipped: ${r.errors.join('; ')}` : ''}`);
+        return;
+      }
+      const env: Record<string, string> = { ...secrets };
+      for (const line of envText.split('\n')) { const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line); if (m) env[m[1]] = m[2].trim(); }
+      const body: Record<string, unknown> = preset
+        ? { preset: preset.key, token: form.token, folder: form.folder, secrets: env, bots: scope }
+        : { name: form.name, transport: form.transport, command: form.command, args: form.args.split(/\s+/).filter(Boolean), url: form.url, token: form.token, secrets: env, bots: scope };
+      const c = await api.addConnector(body);
+      onAdded(`${c.title || c.name} added. Use Test to check it starts.`);
+    } catch (e: any) { setErr(e.message); setBusy(false); }
+  };
+  const title = preset ? `Add ${preset.title}` : what === 'json' ? 'Paste a config' : 'Your own MCP server';
+  return (
+    <Dialog title={title} intro={preset ? preset.blurb : what === 'json' ? 'From Claude Desktop, Cursor or Mtrini Workspace: the JSON with "mcpServers". Values under env are kept as secrets.' : 'A program on this computer, or a URL.'} onClose={onClose}>
+      {preset ? (
+        <>
+          {preset.token ? <div className="field"><label htmlFor="c-token">{preset.token}</label><input id="c-token" type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} /></div> : null}
+          {(preset.secrets || []).map((s) => (
+            <div key={s.key} className="field"><label htmlFor={`c-${s.key}`}>{s.label}</label>
+              <input id={`c-${s.key}`} type="password" autoComplete="off" value={secrets[s.key] || ''} onChange={(e) => setSecrets({ ...secrets, [s.key]: e.target.value })} /></div>
+          ))}
+          {preset.folder ? <div className="field"><label htmlFor="c-folder">{preset.folder}</label><input id="c-folder" value={form.folder} placeholder="C:\Users\you\Documents\Notes" onChange={(e) => setForm({ ...form, folder: e.target.value })} /></div> : null}
+          <p className="hint">Keys are kept in this computer's keychain. <a href={preset.docs} target="_blank" rel="noreferrer noopener">How to get one</a></p>
+        </>
+      ) : what === 'json' ? (
+        <div className="field"><label htmlFor="c-json">Config</label>
+          <textarea id="c-json" className="mono" rows={8} value={form.json} onChange={(e) => setForm({ ...form, json: e.target.value })} placeholder={'{\n  "mcpServers": {\n    "name": { "command": "npx", "args": ["-y", "..."] }\n  }\n}'} /></div>
+      ) : (
+        <>
+          <div className="row">
+            <div className="field"><label htmlFor="c-name">Name</label><input id="c-name" value={form.name} placeholder="my-server" onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            <div className="field"><label htmlFor="c-kind">Runs as</label>
+              <select id="c-kind" value={form.transport} onChange={(e) => setForm({ ...form, transport: e.target.value as 'stdio' | 'http' })}>
+                <option value="stdio">A program on this computer</option><option value="http">A URL (streamable HTTP)</option>
+              </select></div>
+          </div>
+          {form.transport === 'http' ? (
+            <>
+              <div className="field"><label htmlFor="c-url">URL</label><input id="c-url" value={form.url} placeholder="https://example.com/mcp" onChange={(e) => setForm({ ...form, url: e.target.value })} /></div>
+              <div className="field"><label htmlFor="c-tok">Bearer token (optional)</label><input id="c-tok" type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} /></div>
+            </>
+          ) : (
+            <>
+              <div className="row">
+                <div className="field"><label htmlFor="c-cmd">Command</label><input id="c-cmd" value={form.command} placeholder="npx" onChange={(e) => setForm({ ...form, command: e.target.value })} /></div>
+                <div className="field"><label htmlFor="c-args">Arguments</label><input id="c-args" value={form.args} placeholder="-y @scope/server" onChange={(e) => setForm({ ...form, args: e.target.value })} /></div>
+              </div>
+              <div className="field"><label htmlFor="c-env">Keys (one NAME=value per line, kept as secrets)</label>
+                <textarea id="c-env" className="mono" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="API_KEY=..." /></div>
+            </>
+          )}
+        </>
+      )}
+      <div className="field"><span className="label">Which bots can use it</span>
+        <div className="chips" role="group" aria-label="Which bots">
+          <button type="button" className={scope === 'all' ? 'on' : ''} aria-pressed={scope === 'all'} onClick={() => setScope('all')}>All bots</button>
+          {bots.map((b) => {
+            const on = scope !== 'all' && scope.includes(b.id);
+            return <button key={b.id} type="button" className={on ? 'on' : ''} aria-pressed={on}
+              onClick={() => setScope(scope === 'all' ? [b.id] : on ? scope.filter((x) => x !== b.id) : [...scope, b.id])}>{b.name}</button>;
+          })}
+        </div></div>
+      {err ? <div className="err" role="alert">{err}</div> : null}
+      <div className="foot"><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} onClick={save}>Add</button></div>
+    </Dialog>
+  );
+}
+
+// In a bot's details: which connectors this bot can use, each with a switch.
+export function BotConnectors({ bot, notify, onManage }: { bot: Bot; notify: Notify; onManage: () => void }) {
+  const { data, load } = useConnectors();
+  if (!data) return null;
+  const list = data.connectors.filter((c) => c.enabled);
+  const flip = async (c: Connector) => { try { await api.updateConnector(c.name, { bot: bot.id, on: !onFor(c, bot.id) }); load(); } catch (e: any) { notify(e.message, true); } };
+  return (
+    <section>
+      <div className="dhead"><span>Connectors</span><button className="linkbtn" onClick={onManage}>{list.length ? 'Manage' : 'Add one'}</button></div>
+      {list.length === 0 ? <p className="hint">Give {bot.name} tools like GitHub, Notion or a folder on this PC.</p> : (
+        <ul className="routinelist">
+          {list.map((c) => (
+            <li key={c.name}>
+              <span className="rname"><b>{c.title || c.name}</b><small>{c.transport === 'http' ? 'Online' : 'On this computer'}</small></span>
+              <button className={`switch ${onFor(c, bot.id) ? 'on' : ''}`} role="switch" aria-checked={onFor(c, bot.id)} aria-label={`${c.title || c.name} for ${bot.name}`} onClick={() => flip(c)} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {['claude-code', 'codex-cli', 'gemini-cli', 'opencode'].includes(bot.provider) ? <p className="hint">This bot runs on its own CLI, which uses its own MCP settings, not these.</p> : null}
+    </section>
+  );
+}

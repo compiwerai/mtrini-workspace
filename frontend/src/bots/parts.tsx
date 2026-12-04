@@ -32,6 +32,7 @@ const PATHS: Record<string, string> = {
   pin: 'M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6zM12 15v5',
   hide: 'M3 3l18 18M10.600 6.100A9.800 9.800 0 0 1 12 6c5 0 8.500 4 9.500 6a13 13 0 0 1-2.400 3.100M6.600 6.600C4.400 8 3 10 2.500 12c1 2 4.500 6 9.500 6 1.600 0 3-.4 4.300-1M9.900 9.900a3 3 0 0 0 4.200 4.200',
   apps: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8h.01',
 };
 
 export function Icon({ name }: { name: keyof typeof PATHS | string }) {

@@ -11,9 +11,10 @@ from pydantic import BaseModel
 
 from .. import bots, memory
 from .. import browser as br
-from . import background, firstrun, routines, runner, share, telegram
+from . import background, connectors, firstrun, routines, runner, share, telegram
 
 router = APIRouter(prefix="/api/bots")
+connectors.register()  # bots get their connectors through the MCP client
 
 
 def _fail(e: Exception) -> HTTPException:
@@ -288,6 +289,50 @@ def _bot(bid: str) -> bots.Bot:
         return bots.get(bid)
     except bots.BotError:
         raise HTTPException(404, "Unknown bot.") from None
+
+
+# ---- connectors: MCP servers for your bots ----
+@router.get("/connectors")
+def connectors_list():
+    return connectors.listing()
+
+
+@router.post("/connectors")
+def connectors_add(body: dict):
+    try:
+        return connectors.add(body)
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.post("/connectors/import")
+def connectors_import(body: dict):
+    try:
+        return connectors.import_json(str(body.get("text") or ""), body.get("bots"))
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.patch("/connectors/{name}")
+def connectors_update(name: str, body: dict):
+    try:
+        return connectors.update(name, body)
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.delete("/connectors/{name}")
+def connectors_remove(name: str):
+    connectors.remove(name)
+    return {"ok": True}
+
+
+@router.post("/connectors/{name}/test")
+async def connectors_test(name: str):
+    try:
+        return await connectors.test(name)
+    except bots.BotError as e:
+        raise _fail(e) from None
 
 
 @router.get("/{bid}")

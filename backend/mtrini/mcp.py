@@ -6,6 +6,7 @@ import asyncio
 import json
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,12 @@ def _cfg_path(root: Path) -> Path:
     return root / ".mtrini" / "mcp.json"
 
 
-def load_servers(root: Path) -> list[dict[str, Any]]:
+# Other places that add servers for a folder (Mtrini Bots' connectors). Each takes the folder and returns
+# servers in the same shape; a server named in the folder's own mcp.json wins.
+SOURCES: list[Callable[[Path], list[dict[str, Any]]]] = []
+
+
+def _file_servers(root: Path) -> list[dict[str, Any]]:
     p = _cfg_path(root)
     if not p.exists():
         return []
@@ -28,6 +34,21 @@ def load_servers(root: Path) -> list[dict[str, Any]]:
         return data if isinstance(data, list) else []
     except (OSError, ValueError):
         return []
+
+
+def load_servers(root: Path) -> list[dict[str, Any]]:
+    servers = _file_servers(root)
+    names = {s.get("name") for s in servers}
+    for source in SOURCES:
+        try:
+            extra = source(root)
+        except Exception:
+            continue
+        for s in extra:
+            if s.get("name") not in names:
+                servers.append(s)
+                names.add(s.get("name"))
+    return servers
 
 
 def save_servers(root: Path, servers: list[dict[str, Any]]) -> None:
@@ -258,10 +279,11 @@ async def _server_tools(root: Path, srv: dict[str, Any]) -> tuple[str, list[dict
             finally:
                 await StdioSession.close(session)
         else:
+            tok = str(srv.get("token") or "")
             await http_rpc(srv["url"], "initialize",
                            {"protocolVersion": PROTOCOL, "capabilities": {},
-                            "clientInfo": {"name": "mtrini", "version": "0.6.0"}})
-            listed = await http_rpc(srv["url"], "tools/list") or {}
+                            "clientInfo": {"name": "mtrini", "version": "0.6.0"}}, token=tok)
+            listed = await http_rpc(srv["url"], "tools/list", token=tok) or {}
             entries = [{"name": t["name"], "description": t.get("description", ""),
                         "schema": t.get("inputSchema", {"type": "object"})}
                        for t in listed.get("tools", [])]
@@ -307,7 +329,7 @@ async def call_tool(root: Path, server: str, tool: str, args: dict[str, Any]) ->
             await StdioSession.close(session)
     else:
         res = await http_rpc(srv["url"], "tools/call", {"name": tool, "arguments": args or {}},
-                             timeout=120.0)
+                             token=str(srv.get("token") or ""), timeout=120.0)
     # Normalize MCP content blocks to text.
     if isinstance(res, dict) and isinstance(res.get("content"), list):
         parts = []

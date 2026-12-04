@@ -76,7 +76,7 @@ export const api = {
   markRead: (bot: string, id: string, read = true) => post<InboxItem>(`/api/bots/inbox/${bot}/${id}/read`, { read }),
   readAll: () => post<{ unread: number }>('/api/bots/inbox/read-all'),
   clearInbox: () => post<{ removed: number }>('/api/bots/inbox/clear'),
-  resolve: (bot: string, id: string, decision: 'allow' | 'deny') => post<InboxItem>(`/api/bots/inbox/${bot}/${id}/resolve`, { decision }),
+  resolve: (bot: string, id: string, decision: 'allow' | 'always' | 'deny') => post<InboxItem>(`/api/bots/inbox/${bot}/${id}/resolve`, { decision }),
   background: () => call<Background>('/api/bots/background'),
   saveBackground: (patch: Partial<Pick<Background, 'keepRunning' | 'autostart'>>) => post<Background>('/api/bots/background', patch),
   quit: () => post<{ ok: boolean }>('/api/bots/background/quit'),
@@ -94,6 +94,13 @@ export const api = {
   saveRecipe: (id: string) => post<Saved>(`/api/bots/${id}/recipe/save`),
   previewRecipe: (text: string) => post<{ recipe: Recipe }>('/api/bots/recipes/preview', { text }),
   importRecipe: (text: string) => post<Bot>('/api/bots/recipes/import', { text }),
+  connectors: () => call<{ connectors: Connector[]; catalog: Preset[] }>('/api/bots/connectors'),
+  addConnector: (body: Record<string, unknown>) => post<Connector>('/api/bots/connectors', body),
+  importConnectors: (text: string, bots?: 'all' | string[]) => post<{ added: Connector[]; errors: string[] }>('/api/bots/connectors/import', { text, bots }),
+  updateConnector: (name: string, patch: Record<string, unknown>) => call<Connector>(`/api/bots/connectors/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  removeConnector: (name: string) => call<{ ok: boolean }>(`/api/bots/connectors/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  testConnector: (name: string) => post<{ tools: { name: string; description: string }[]; error: string }>(`/api/bots/connectors/${encodeURIComponent(name)}/test`),
+  health: () => call<{ ok: boolean; version: string }>('/api/health'),
   providers: () => call<{ providers: Provider[] }>('/api/providers'),
   models: (provider: string) => call<{ models: { id: string; label: string }[] }>(`/api/models?provider=${encodeURIComponent(provider)}`),
 };
@@ -124,3 +131,12 @@ export function until(ts: number, now = Date.now() / 1000): string {
   if (s < 86400) return `in ${Math.round(s / 3600)} h`;
   return new Date(ts * 1000).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 }
+
+export type Connector = {
+  name: string; title: string; preset: string; transport: 'stdio' | 'http'; command?: string; args?: string[]; url?: string;
+  enabled: boolean; bots: 'all' | string[]; secrets: { key: string; set: boolean }[]; token: boolean; ready: boolean;
+};
+export type Preset = {
+  key: string; name: string; title: string; blurb: string; transport: 'stdio' | 'http'; docs: string; token?: string; folder?: string;
+  secrets?: { key: string; label: string }[]; added: boolean; available: boolean; needsName: string; needsUrl: string;
+};

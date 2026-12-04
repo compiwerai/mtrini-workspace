@@ -567,3 +567,22 @@ details.more[open] summary svg { transform: rotate(90deg); }
 .keys dd { margin: 0; }
 .dialog.settings .lead { margin-bottom: 12px; }
 @media (max-width: 640px) { .dialog.settings nav { width: 56px; } .dialog.settings nav h2, .dialog.settings nav .grow { display: none; } }
+
+/* connectors */
+.cicon { width: 32px; height: 32px; flex-shrink: 0; display: grid; place-items: center; border-radius: 10px; background: var(--pressed); color: var(--text); font-weight: 500; }
+.cicon svg { width: 16px; height: 16px; }
+.setting.conn { align-items: flex-start; }
+.setting.conn .grow small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setting small.bad { color: var(--bad); white-space: normal; }
+.setting small.good { color: var(--good); white-space: normal; }
+.catalog { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; margin-top: 8px; }
+.preset { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 14px; background: var(--raised); }
+.preset .grow { flex: 1; min-width: 0; }
+.preset b { display: block; font-weight: 500; }
+.preset small { display: block; font-size: 12px; line-height: 16px; color: var(--muted); }
+.preset small a { color: var(--text2); }
+.preset .btn { height: 30px; padding: 0 12px; }
+.dialog.settings .bar { margin-top: 16px; }
+.field textarea.mono { font: 12px/18px var(--mono); }
+.routinelist span.rname { display: block; }
+.routinelist span.rname:hover { background: transparent; }

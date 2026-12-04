@@ -5,9 +5,10 @@ import { Avatar, Dialog, Icon, MenuList, Rich } from './parts';
 import { Home, matches } from './Home';
 import { ImportRecipe, ShareCard } from './Share';
 import { shapeKey } from './mascots';
+import { ConnectorsPane } from './Connectors';
 
 type View = { kind: 'home' } | { kind: 'inbox' } | { kind: 'bot'; id: string };
-type Pane = 'general' | 'always' | 'telegram';
+type Pane = 'general' | 'connectors' | 'bots' | 'always' | 'telegram' | 'about';
 const waiting = (i: InboxItem) => i.kind === 'approval' && i.state === 'pending';
 const CREW: [string, string, string][] = [['Atlas', '#4f8df7', 'dune'], ['Scout', '#f0892b', 'arch'], ['Sentinel', '#14b8a6', 'moon'],
   ['Quill', '#8b5cf6', 'leaf'], ['Bazaar', '#e5484d', 'diamond'], ['Sage', '#f5a524', 'shield'], ['Herald', '#ec4899', 'bell'], ['Patch', '#8d5a3c', 'zellige']];
@@ -52,6 +53,8 @@ export default function BotsApp() {
   const [showHidden, setShowHidden] = useState(false);
   const [theme, setTheme] = useStored<'system' | 'light' | 'dark'>('bots.theme', 'system');
   const [accent, setAccent] = useStored<'bot' | 'black'>('bots.accent', 'bot');
+  const [enterSends, setEnterSends] = useStored<boolean>('bots.enterSends', true);
+  const [defaultModel, setDefaultModel] = useStored<{ provider: string; model: string }>('bots.defaultModel', { provider: 'free', model: '' });
   const [menu, setMenu] = useState<{ bot: Bot; x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<Bot | null>(null);
   const [deleting, setDeleting] = useState<Bot | null>(null);
@@ -177,7 +180,7 @@ export default function BotsApp() {
           <button className={`navrow ${view.kind === 'inbox' ? 'on' : ''}`} title="Inbox" onClick={() => setView({ kind: 'inbox' })}>
             <Icon name="inbox" /><span className="grow">Inbox</span>{unread ? <span className="count" aria-label={`${unread} unread`}>{unread}</span> : null}
           </button>
-          <button className="navrow" onClick={() => setSettings('telegram')}><Icon name="apps" /><span className="grow">Connect apps</span><span className="mono">{telegram?.paired ? '1' : ''}</span></button>
+          <button className="navrow" onClick={() => setSettings('connectors')}><Icon name="apps" /><span className="grow">Connect apps</span></button>
           <button className="navrow" onClick={() => setSettings('general')}><Icon name="gear" /><span className="grow">Settings</span><kbd>Ctrl ,</kbd></button>
         </div>
       </aside>
@@ -190,7 +193,7 @@ export default function BotsApp() {
           <Inbox items={items} bots={bots} loaded={loaded} onNew={() => setCreating(true)} onImport={() => setImporting(true)} reload={() => { loadInbox(); loadBots(); }}
             openBot={open} notify={notify} />
         ) : (
-          <BotView bot={current} subscribe={subscribe} hasBrowser={hasBrowser} items={items} onInbox={() => { loadInbox(); loadBots(); }} onChanged={loadBots} notify={notify}
+          <BotView bot={current} subscribe={subscribe} hasBrowser={hasBrowser} items={items} onSettings={(p) => setSettings(p as Pane)} onInbox={() => { loadInbox(); loadBots(); }} onChanged={loadBots} notify={notify}
             firstRun={firstRun} onFirstRun={setFirstRun}
             onDeleted={() => { setView({ kind: 'home' }); loadBots(); loadInbox(); notify('Bot deleted'); }} />
         )}
@@ -210,7 +213,7 @@ export default function BotsApp() {
         catch (e: any) { notify(e.message, true); }
         setDeleting(null); loadBots(); loadInbox();
       }} /> : null}
-      {creating ? <NewBot onClose={() => setCreating(false)} onImport={() => { setCreating(false); setImporting(true); }}
+      {creating ? <NewBot model={defaultModel} onClose={() => setCreating(false)} onImport={() => { setCreating(false); setImporting(true); }}
         onCreated={(b) => { setCreating(false); loadBots().then(() => open(b.id)); }} /> : null}
       {importing ? <ImportRecipe onClose={() => setImporting(false)}
         onImported={(b) => { setImporting(false); notify(`${b.name} is ready. Its routines are off until you switch them on.`); loadBots().then(() => open(b.id)); }} /> : null}
@@ -227,21 +230,54 @@ export default function BotsApp() {
                 <select aria-label="Accent" value={accent} onChange={(e) => setAccent(e.target.value as typeof accent)}>
                   <option value="bot">Bot colour</option><option value="black">Black</option>
                 </select></div>
-              <h3>Sidebar</h3>
-              <div className="setting"><div className="grow"><b>Pinned and hidden bots</b><small>{pinned.length} pinned, {hidden.length} hidden. Right-click a bot to change it.</small></div>
-                <button className="btn" disabled={!pinned.length && !hidden.length} onClick={() => { setPinned([]); setHidden([]); }}>Reset</button></div>
+              <h3>Writing</h3>
+              <div className="setting"><div className="grow"><b>Enter sends</b><small>{enterSends ? 'Shift+Enter for a new line.' : 'Ctrl+Enter sends; Enter makes a new line.'}</small></div>
+                <button className={`switch ${enterSends ? 'on' : ''}`} role="switch" aria-checked={enterSends} aria-label="Enter sends" onClick={() => setEnterSends(!enterSends)} /></div>
               <h3>Keys</h3>
               <dl className="keys">
                 <dt><kbd>Ctrl K</kbd></dt><dd>Find a bot</dd><dt><kbd>Ctrl N</kbd></dt><dd>New bot</dd>
                 <dt><kbd>Ctrl 1</kbd>–<kbd>9</kbd></dt><dd>Open a bot from the sidebar</dd><dt><kbd>Ctrl ,</kbd></dt><dd>Settings</dd>
               </dl>
             </>
-          ) : settings === 'always' ? <BackgroundPane status={background} onChange={setBackground} notify={notify} onDone={() => setSettings(null)} />
+          ) : settings === 'connectors' ? <ConnectorsPane bots={bots} notify={notify} onTelegram={() => setSettings('telegram')} telegramOn={!!telegram?.paired} />
+            : settings === 'bots' ? (
+              <>
+                <h3>New bots</h3>
+                <p className="hint">The model a new bot starts on. Each bot can change it later in Edit bot.</p>
+                <ModelPicker provider={defaultModel.provider} model={defaultModel.model} onChange={(provider, model) => setDefaultModel({ provider, model })} />
+                <h3>Approvals</h3>
+                <div className="setting"><div className="grow"><b>Bots ask before they act</b>
+                  <small>Sending, buying, deleting, running a program or using a connector waits for your yes, in the chat and in the inbox. "Always allow" saves a rule for that bot and that kind of action.</small></div></div>
+                <h3>Sidebar</h3>
+                <div className="setting"><div className="grow"><b>Pinned and hidden bots</b><small>{pinned.length} pinned, {hidden.length} hidden. Right-click a bot to change it.</small></div>
+                  <button className="btn" disabled={!pinned.length && !hidden.length} onClick={() => { setPinned([]); setHidden([]); }}>Reset</button></div>
+              </>
+            )
+            : settings === 'always' ? <BackgroundPane status={background} onChange={setBackground} notify={notify} onDone={() => setSettings(null)} />
+            : settings === 'about' ? <AboutPane bots={bots} notify={notify} reload={() => { loadInbox(); loadBots(); }} />
             : <TelegramPane status={telegram} bots={bots} onChange={setTelegram} />}
         </SettingsDialog>
       ) : null}
       {toast ? <div className={`toast ${toast.bad ? 'bad' : ''}`} role="status">{toast.text}</div> : null}
     </div>
+  );
+}
+
+function AboutPane({ bots, notify, reload }: { bots: Bot[]; notify: (t: string, bad?: boolean) => void; reload: () => void }) {
+  const [version, setVersion] = useState('');
+  useEffect(() => { api.health().then((h) => setVersion(h.version)).catch(() => {}); }, []);
+  const folder = bots[0]?.folder.replace(/[\\/][^\\/]+[\\/]files$/, '') || '';
+  return (
+    <>
+      <div className="setting"><div className="grow"><b>Mtrini Bots{version ? ` ${version}` : ''}</b><small>By Compiwer AI. Bots run on this computer, while it is on.</small></div></div>
+      <h3>Your data</h3>
+      <div className="setting"><div className="grow"><b>Where bots keep things</b><small className="mono">{folder || 'Each bot gets a folder when you make it.'}</small>
+        <small>Each bot has its own folder for files, memory and conversations. Keys and tokens stay in this computer's keychain.</small></div></div>
+      <div className="setting"><div className="grow"><b>Read reports</b><small>Remove reports you have read from the inbox. Approvals waiting for you stay.</small></div>
+        <button className="btn" onClick={() => api.clearInbox().then((r) => { notify(`${r.removed} removed`); reload(); }).catch((e) => notify(e.message, true))}>Clear read</button></div>
+      <h3>Models</h3>
+      <div className="setting"><div className="grow"><b>Mtrini free model</b><small>Free, no key, labelled Free wherever it is used. One request at a time and a daily allowance.</small></div></div>
+    </>
   );
 }
 
@@ -251,7 +287,8 @@ function SettingsDialog({ pane, setPane, onClose, children }: { pane: Pane; setP
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const panes: [Pane, string, string][] = [['general', 'General', 'gear'], ['always', 'Always on', 'clock'], ['telegram', 'Telegram', 'phone']];
+  const panes: [Pane, string, string][] = [['general', 'General', 'gear'], ['connectors', 'Connectors', 'apps'], ['bots', 'Bots', 'home'],
+    ['always', 'Always on', 'clock'], ['telegram', 'Telegram', 'phone'], ['about', 'About', 'info']];
   return (
     <div className="scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="dialog settings" role="dialog" aria-modal="true" aria-label="Settings">
@@ -285,10 +322,10 @@ function Rename({ bot, onClose, onDone }: { bot: Bot; onClose: () => void; onDon
 }
 
 // Create a bot: a name, a face, and the job it starts from. You tell it the rest in chat.
-function NewBot({ onClose, onCreated, onImport }: { onClose: () => void; onCreated: (b: Bot) => void; onImport: () => void }) {
+function NewBot({ model, onClose, onCreated, onImport }: { model: { provider: string; model: string }; onClose: () => void; onCreated: (b: Bot) => void; onImport: () => void }) {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [tpl, setTpl] = useState('chief');
-  const [form, setForm] = useState({ name: '', role: '', instructions: '', provider: 'free', model: '', color: COLORS[0], mascot: 'dune' });
+  const [form, setForm] = useState({ name: '', role: '', instructions: '', provider: model.provider || 'free', model: model.model || '', color: COLORS[0], mascot: 'dune' });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {

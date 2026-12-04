@@ -3,6 +3,7 @@ import { ago, api, until, type Bot, type BotEvent, type FirstRun, type InboxItem
 import { MASCOT_NAMES, SHAPES, shapeKey } from './mascots';
 import { Avatar, Dialog, Icon, Menu, Rich } from './parts';
 import { CardCanvas, cardData, ShareCard, ShareRecipe } from './Share';
+import { BotConnectors } from './Connectors';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const STARTERS = ['What can you do for me?', 'Search the web for today\'s AI news and give me 5 links', 'Remember that I prefer short answers'];
@@ -15,8 +16,8 @@ export const doing = (b: Bot) => (b.paused ? 'Paused' : b.state.status === 'work
 const DETAILS = 'bots.details';
 
 // One bot: a single timeline you talk in, and beside it the bot's details and library.
-export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onChanged, onDeleted, notify, firstRun, onFirstRun }: {
-  bot: Bot; subscribe: Subscribe; hasBrowser: boolean; items: InboxItem[]; onInbox: () => void; onChanged: () => void; onDeleted: () => void;
+export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings, onChanged, onDeleted, notify, firstRun, onFirstRun }: {
+  bot: Bot; subscribe: Subscribe; hasBrowser: boolean; items: InboxItem[]; onInbox: () => void; onSettings?: (pane: string) => void; onChanged: () => void; onDeleted: () => void;
   notify: Notify; firstRun?: FirstRun | null; onFirstRun?: (f: FirstRun) => void;
 }) {
   const [details, setDetails] = useState(() => localStorage.getItem(DETAILS) !== 'closed');
@@ -56,7 +57,7 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onChanged,
       <div className="pane chatwrap">
         <Chat bot={bot} subscribe={subscribe} notify={notify} items={items} onInbox={onInbox}
           firstRun={firstRun?.bot === bot.id ? firstRun : null} onFirstRun={onFirstRun} />
-        {details ? <Details bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={() => setEditing(true)} onClose={toggleDetails} /> : null}
+        {details ? <Details bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={() => setEditing(true)} onClose={toggleDetails} onConnectors={() => onSettings?.('connectors')} /> : null}
       </div>
       {editing ? <EditBot bot={bot} notify={notify} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} /> : null}
       {recipe ? <ShareRecipe bot={bot} notify={notify} onClose={() => setRecipe(false)} /> : null}
@@ -114,7 +115,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
     setText('');
     try { await api.send(bot.id, t); } catch (e: any) { notify(e.message, true); setText(t); }
   };
-  const answer = async (i: InboxItem, decision: 'allow' | 'deny') => {
+  const answer = async (i: InboxItem, decision: 'allow' | 'always' | 'deny') => {
     try { await api.resolve(i.bot, i.id, decision); } catch (e: any) { notify(e.message, true); }
     onInbox();
   };
@@ -181,7 +182,8 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
               <p>Nothing has been done yet.</p>
               <div className="acts">
                 <button className="btn primary" onClick={() => answer(i, 'allow')}>Allow once</button>
-                <button className="btn" onClick={() => answer(i, 'deny')}>Deny</button>
+                <button className="btn" onClick={() => answer(i, 'always')}>Always allow</button>
+                <button className="btn ghost" onClick={() => answer(i, 'deny')}>Deny</button>
               </div>
             </div>
           </div>
@@ -195,7 +197,10 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
         <div className="box">
           <textarea rows={1} value={text} placeholder={bot.paused ? `${bot.name} is paused` : `Message ${bot.name}`} disabled={bot.paused}
             aria-label={`Message ${bot.name}`} onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }} />
+            onKeyDown={(e) => {
+              const enterSends = localStorage.getItem('bots.enterSends') !== 'false';
+              if (e.key === 'Enter' && (enterSends ? !e.shiftKey && !e.ctrlKey : e.ctrlKey || e.metaKey)) { e.preventDefault(); send(text); }
+            }} />
           {working
             ? <button className="btn iconbtn" aria-label="Stop" title="Stop" onClick={() => api.stop(bot.id).catch((e) => notify(e.message, true))}><Icon name="stop" /></button>
             : <button className="btn primary iconbtn" aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="up" /></button>}
@@ -206,8 +211,8 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
 }
 
 // Beside the chat: Details (who it is, its routines and memory) and Library (what it wrote).
-function Details({ bot, subscribe, notify, onChanged, onEdit, onClose }: {
-  bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onClose: () => void;
+function Details({ bot, subscribe, notify, onChanged, onEdit, onClose, onConnectors }: {
+  bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onClose: () => void; onConnectors: () => void;
 }) {
   const [tab, setTab] = useState<'details' | 'library'>('details');
   return (
@@ -220,13 +225,13 @@ function Details({ bot, subscribe, notify, onChanged, onEdit, onClose }: {
         <button className="btn ghost iconbtn" aria-label="Close details" onClick={onClose}><Icon name="x" /></button>
       </div>
       {tab === 'details'
-        ? <About bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={onEdit} />
+        ? <About bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={onEdit} onConnectors={onConnectors} />
         : <Library bot={bot} />}
     </aside>
   );
 }
 
-function About({ bot, subscribe, notify, onChanged, onEdit }: { bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void }) {
+function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors }: { bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onConnectors: () => void }) {
   const [routinesList, setRoutines] = useState<Routine[]>([]);
   const [open, setOpen] = useState<Routine | null>(null);
   const [edit, setEdit] = useState<Partial<Routine> | null>(null);
@@ -262,6 +267,8 @@ function About({ bot, subscribe, notify, onChanged, onEdit }: { bot: Bot; subscr
           </ul>
         )}
       </section>
+
+      <BotConnectors bot={bot} notify={notify} onManage={onConnectors} />
 
       <section>
         <div className="dhead"><span>Memory</span><button className="linkbtn" onClick={() => setMemOpen(true)}>Edit</button></div>
