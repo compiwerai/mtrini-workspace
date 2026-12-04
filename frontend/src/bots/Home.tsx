@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type Bot, type InboxItem, type Template } from './api';
 import { Avatar, Icon } from './parts';
+import { PixelField } from './PixelField';
 
 type Notify = (text: string, bad?: boolean) => void;
 const PALETTE = ['#5ad1e6', '#f0892b', '#26b97a', '#8a5cf5', '#e5505b', '#e2b93b', '#4f8df7', '#d86ad0'];
@@ -91,7 +92,8 @@ export function Home({ bots, items, loaded, openBot, notify, onImport, onCreated
           <kbd>Ctrl K</kbd>
         </div>
       </header>
-      <div className="pane">
+      <div className="pane homepane">
+        <PixelField />
         <div className="home">
           {loaded && bots.length === 0 ? (
             <div className="hometitle">

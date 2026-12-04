@@ -146,7 +146,7 @@ function Chat({ bot, subscribe, notify, firstRun, onFirstRun }: {
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(text); } }} />
           {working
             ? <button className="btn tall" onClick={() => api.stop(bot.id).catch((e) => notify(e.message, true))}><Icon name="stop" />Stop</button>
-            : <button className="btn primary tall iconbtn" style={{ width: 32 }} aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="send" /></button>}
+            : <button className="btn primary iconbtn" aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="send" /></button>}
         </div>
       </div>
     </div>

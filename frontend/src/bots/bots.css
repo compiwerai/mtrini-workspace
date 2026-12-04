@@ -281,6 +281,34 @@ button.botcard:active { transform: scale(0.99); }
 .botcard.tpl { grid-template-rows: auto 1fr auto; }
 .botcard.tpl .btn { grid-column: 1 / -1; justify-self: start; }
 
+/* The interactive pixel field behind Home, and everything on it sits above. */
+.homepane { position: relative; overflow-x: hidden; }
+.pixelfield { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; }
+.home { position: relative; z-index: 1; }
+.home .botcard, .home .askbox { background: rgba(255, 255, 255, 0.86); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+
+/* Buttons are pills: solid ink for the main action, white with a hairline for the rest. */
+.btn { height: 36px; padding: 0 16px; border-radius: 999px; font-weight: 500; }
+.btn.tall { height: 40px; padding: 0 20px; }
+.btn.iconbtn, .btn.primary.iconbtn { width: 36px; padding: 0; border-radius: 50%; }
+.btn.ghost { font-weight: 400; }
+.btn.primary { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.btn.primary:hover { background: #2e2e2e; transform: translateY(-1px); }
+.btn:not(.ghost):not(.primary):hover { border-color: var(--text); background: var(--card); }
+.btn { transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), transform 140ms var(--ease); }
+.btn:active { transform: scale(0.97); }
+.askbox { border-radius: 28px; padding: 12px 12px 12px 16px; }
+.askbox .send { width: 44px; height: 44px; border-radius: 50%; }
+.find { border-radius: 999px; height: 36px; padding: 0 12px 0 14px; }
+.quick button { height: 36px; padding: 0 16px; border-radius: 999px; background: rgba(255, 255, 255, 0.86); font-weight: 500; color: var(--text); }
+.quick button:hover { background: var(--text); border-color: var(--text); color: #ffffff; }
+.botcard { border-radius: 20px; }
+.botcard.tpl .btn { height: 32px; padding: 0 14px; }
+.box { border-radius: 24px; }
+.jobs, .jobs button { border-radius: 999px; }
+.days button { border-radius: 999px; }
+.dialog .foot .btn { min-width: 0; }
+
 /* ---- sharing: a result as a card, a bot as a recipe ---- */
 .dialog.wide { max-width: 720px; }
 .dialog .foot { flex-wrap: wrap; }
