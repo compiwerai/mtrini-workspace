@@ -97,6 +97,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
   const firstDone = () => api.firstRunSeen().then((f) => onFirstRun?.(f)).catch(() => {});
   const firstAgain = () => api.startFirstRun().then((f) => onFirstRun?.(f)).catch((e) => notify(e.message, true));
   const [text, setText] = useState('');
+  const [launch, setLaunch] = useState(false);
   const { prefs } = usePrefs();
   const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -120,6 +121,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
     const t = value.trim();
     if (!t || working) return;
     setText('');
+    setLaunch(true); window.setTimeout(() => setLaunch(false), 450);
     try { await api.send(bot.id, t); } catch (e: any) { notify(e.message, true); setText(t); }
   };
   const answer = async (i: InboxItem, decision: 'allow' | 'always' | 'deny') => {
@@ -200,7 +202,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
             </div>
           </div>
         ))}
-        {working ? <div className="live" role="status"><Avatar bot={bot} status="working" />{bot.state.label || 'Working'}</div> : null}
+        {working ? <div className="live" role="status"><Avatar bot={bot} status="working" /><span>{bot.state.label || 'Working'}</span><span className="dots" aria-hidden="true"><i /><i /><i /></span></div> : null}
         <div ref={end} />
       </div>
       {sharing ? <ShareCard bot={bot} text={sharing.content} title={typeof sharing.routine === 'string' ? sharing.routine : ''} notify={notify}
@@ -215,7 +217,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
             }} />
           {working
             ? <button className="btn iconbtn" aria-label="Stop" title="Stop" onClick={() => api.stop(bot.id).catch((e) => notify(e.message, true))}><Icon name="stop" /></button>
-            : <button className="btn primary iconbtn" aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="up" /></button>}
+            : <button className={`btn primary iconbtn send ${launch ? 'launch' : ''}`} aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="up" /></button>}
         </div>
       </div>
     </div>

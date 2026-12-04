@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, type Bot, type Connector, type Preset } from './api';
-import { Dialog, Icon } from './parts';
+import { Dialog, Icon, Menu } from './parts';
+import { LOGOS } from './logos';
 
 type Notify = (t: string, bad?: boolean) => void;
 const onFor = (c: Connector, bid: string) => c.bots === 'all' || c.bots.includes(bid);
@@ -14,11 +15,35 @@ export function useConnectors() {
   return { data, load };
 }
 
+const LOCAL_ICON: Record<string, string> = { filesystem: 'folder', fetch: 'globe', time: 'clock', memory: 'brain', thinking: 'spark' };
+
+// A connector's face: the service's own logo when it has one, else a plain line icon.
+export function Logo({ k, title }: { k: string; title: string }) {
+  const logo = LOGOS[k];
+  if (logo) {
+    const dark = logo.color === '#000000' || logo.color === '#181717';
+    return <span className="cicon logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={logo.d} fill={dark ? 'currentColor' : logo.color} /></svg></span>;
+  }
+  return <span className="cicon" aria-hidden="true">{LOCAL_ICON[k] ? <Icon name={LOCAL_ICON[k]} /> : (title || '?').charAt(0).toUpperCase()}</span>;
+}
+
 // Settings → Connectors: the MCP servers your bots can use, and ready-made ones to add.
 export function ConnectorsPane({ bots, notify, onTelegram, telegramOn }: { bots: Bot[]; notify: Notify; onTelegram: () => void; telegramOn: boolean }) {
   const { data, load } = useConnectors();
   const [adding, setAdding] = useState<Preset | 'custom' | 'json' | null>(null);
   const [tested, setTested] = useState<Record<string, { tools: { name: string; description: string }[]; error: string } | 'busy'>>({});
+  const [waiting, setWaiting] = useState<{ name: string; url: string } | null>(null);
+  // While you sign in on the service's page, check every couple of seconds whether it is done.
+  useEffect(() => {
+    if (!waiting) return;
+    const t = window.setInterval(async () => {
+      const r = await api.connectors().catch(() => null);
+      const c = r?.connectors.find((x) => x.name === waiting.name);
+      if (c?.signedIn) { setWaiting(null); load(); notify(`${c.title} is connected.`); }
+    }, 2000);
+    const stop = window.setTimeout(() => setWaiting(null), 600000);
+    return () => { window.clearInterval(t); window.clearTimeout(stop); };
+  }, [waiting, load, notify]);
   if (!data) return null;
   const toggle = async (c: Connector) => { try { await api.updateConnector(c.name, { enabled: !c.enabled }); load(); } catch (e: any) { notify(e.message, true); } };
   const test = async (c: Connector) => {
@@ -26,41 +51,72 @@ export function ConnectorsPane({ bots, notify, onTelegram, telegramOn }: { bots:
     try { const r = await api.testConnector(c.name); setTested((t) => ({ ...t, [c.name]: r })); }
     catch (e: any) { setTested((t) => ({ ...t, [c.name]: { tools: [], error: e.message } })); }
   };
-  const remove = async (c: Connector) => { await api.removeConnector(c.name).catch(() => {}); load(); notify(`${c.title} removed. Its keys are gone from this computer.`); };
+  const remove = async (c: Connector) => { await api.removeConnector(c.name).catch(() => {}); load(); notify(`${c.title} removed. Its sign-in is gone from this computer.`); };
+  const signIn = async (name: string, title: string) => {
+    try {
+      const r = await api.signIn(name);
+      if (r.url) setWaiting({ name, url: r.url });
+      else { load(); notify(`${title} is connected.`); }
+    } catch (e: any) { notify(e.message, true); load(); }
+  };
+  const connect = async (p: Preset) => {
+    if (p.transport === 'stdio') { setAdding(p); return; }
+    try { const c = await api.addConnector({ preset: p.key, bots: 'all' }); load(); await signIn(c.name, c.title); }
+    catch (e: any) { notify(e.message, true); }
+  };
+  const online = data.catalog.filter((p) => p.transport === 'http');
+  const local = data.catalog.filter((p) => p.transport !== 'http');
+  const card = (p: Preset) => (
+    <div key={p.key} className="preset">
+      <Logo k={p.key} title={p.title} />
+      <div className="grow"><b>{p.title}</b><small>{p.blurb}</small>
+        {!p.available ? <small>Needs <a href={p.needsUrl} target="_blank" rel="noreferrer noopener">{p.needsName}</a> on this computer.</small> : null}</div>
+      <button className="btn" disabled={p.added || !p.available} aria-label={`Add ${p.title}`} onClick={() => connect(p)}>{p.added ? 'Added' : p.transport === 'http' ? 'Connect' : 'Add'}</button>
+    </div>
+  );
   return (
     <>
-      <p className="lead">Connectors are MCP servers: they give your bots new tools, like GitHub, Notion or a folder on this PC. A bot asks you before it uses one.</p>
+      <p className="lead">Connectors give your bots new tools. Online services sign in on their own page: no keys or tokens to copy. A bot asks you before it uses one.</p>
+      {waiting ? (
+        <div className="signing" role="status">
+          <span className="spinner" aria-hidden="true" />
+          <div className="grow"><b>Finish signing in in your browser</b><small>The page opened in your browser. Come back here when it says connected.</small></div>
+          <a className="btn" href={waiting.url} target="_blank" rel="noreferrer noopener">Open the page</a>
+          <button className="btn ghost" onClick={() => setWaiting(null)}>Cancel</button>
+        </div>
+      ) : null}
       <h3>Your connectors</h3>
-      {data.connectors.length === 0 ? <p className="hint">None yet. Add one below.</p> : null}
+      {data.connectors.length === 0 ? <p className="hint">None yet. Connect one below.</p> : null}
       {data.connectors.map((c) => {
         const t = tested[c.name];
+        const out = c.auth && c.signedIn === false;
         return (
           <div key={c.name} className="setting conn">
-            <span className="cicon" aria-hidden="true">{(c.title || c.name).charAt(0).toUpperCase()}</span>
+            <Logo k={c.preset || c.name} title={c.title || c.name} />
             <div className="grow">
               <b>{c.title || c.name}</b>
-              <small>{c.transport === 'http' ? c.url : [c.command, ...(c.args || [])].join(' ')}</small>
+              <small>{out ? (c.auth === 'gh' ? 'Sign in to the GitHub CLI: run gh auth login' : 'Not signed in') : c.auth === 'gh' ? 'Signed in with your GitHub CLI' : c.auth === 'oauth' ? 'Signed in' : c.transport === 'http' ? c.url : [c.command, ...(c.args || [])].join(' ')}</small>
               <small>{who(c, bots)}{c.secrets.some((s) => !s.set) ? ' · a key is missing' : ''}{!c.ready ? ` · ${c.command} is not installed` : ''}</small>
               {t === 'busy' ? <small>Starting it…</small> : t ? (t.error ? <small className="bad">{t.error}</small>
                 : <small className="good">Works: {t.tools.length} {t.tools.length === 1 ? 'tool' : 'tools'}{t.tools.length ? ` (${t.tools.slice(0, 4).map((x) => x.name).join(', ')}${t.tools.length > 4 ? '…' : ''})` : ''}</small>) : null}
             </div>
-            <button className="btn" onClick={() => test(c)} disabled={t === 'busy'}>Test</button>
-            <button className="btn ghost iconbtn" aria-label={`Remove ${c.title || c.name}`} onClick={() => remove(c)}><Icon name="trash" /></button>
+            {out ? <button className="btn primary" onClick={() => signIn(c.name, c.title)}>Sign in</button>
+              : <button className="btn" onClick={() => test(c)} disabled={t === 'busy'}>Test</button>}
+            <Menu label={`More for ${c.title || c.name}`} items={[
+              ...(c.auth === 'oauth' && c.signedIn ? [{ label: 'Sign in again', icon: 'edit', onClick: () => signIn(c.name, c.title) },
+                { label: 'Sign out', icon: 'x', onClick: () => api.signOut(c.name).then(load) }] : []),
+              { label: 'Remove', icon: 'trash', danger: true, onClick: () => remove(c) },
+            ]} />
             <button className={`switch ${c.enabled ? 'on' : ''}`} role="switch" aria-checked={c.enabled} aria-label={`${c.title || c.name} on`} onClick={() => toggle(c)} />
           </div>
         );
       })}
 
-      <h3>Add a connector</h3>
+      <h3>Sign in to a service</h3>
+      <div className="catalog">{online.map(card)}</div>
+      <h3>On this computer</h3>
       <div className="catalog">
-        {data.catalog.map((p) => (
-          <div key={p.key} className="preset">
-            <span className="cicon" aria-hidden="true">{p.title.charAt(0)}</span>
-            <div className="grow"><b>{p.title}</b><small>{p.blurb}</small>
-              {!p.available ? <small>Needs <a href={p.needsUrl} target="_blank" rel="noreferrer noopener">{p.needsName}</a> on this computer.</small> : null}</div>
-            <button className="btn" disabled={p.added || !p.available} aria-label={`Add ${p.title}`} onClick={() => setAdding(p)}>{p.added ? 'Added' : 'Add'}</button>
-          </div>
-        ))}
+        {local.map(card)}
         <div className="preset">
           <span className="cicon" aria-hidden="true"><Icon name="phone" /></span>
           <div className="grow"><b>Telegram</b><small>Text your bots from your phone and approve with a tap.</small></div>
@@ -71,12 +127,15 @@ export function ConnectorsPane({ bots, notify, onTelegram, telegramOn }: { bots:
         <button className="btn" onClick={() => setAdding('custom')}><Icon name="plus" />Your own server</button>
         <button className="btn ghost" onClick={() => setAdding('json')}>Paste a config</button>
       </div>
-      {adding ? <AddConnector what={adding} bots={bots} onClose={() => setAdding(null)} onAdded={(text) => { setAdding(null); load(); notify(text); }} /> : null}
+      {adding ? <AddConnector what={adding} bots={bots} onClose={() => setAdding(null)} onAdded={(text, c) => {
+        setAdding(null); load(); notify(text);
+        if (c && c.transport === 'http') signIn(c.name, c.title || c.name);
+      }} /> : null}
     </>
   );
 }
 
-function AddConnector({ what, bots, onClose, onAdded }: { what: Preset | 'custom' | 'json'; bots: Bot[]; onClose: () => void; onAdded: (t: string) => void }) {
+function AddConnector({ what, bots, onClose, onAdded }: { what: Preset | 'custom' | 'json'; bots: Bot[]; onClose: () => void; onAdded: (t: string, c?: Connector) => void }) {
   const preset = typeof what === 'object' ? what : null;
   const [form, setForm] = useState({ name: preset?.name || '', transport: preset?.transport || 'stdio', command: '', args: '', url: '', token: '', folder: '', json: '' });
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -99,7 +158,7 @@ function AddConnector({ what, bots, onClose, onAdded }: { what: Preset | 'custom
         ? { preset: preset.key, token: form.token, folder: form.folder, secrets: env, bots: scope }
         : { name: form.name, transport: form.transport, command: form.command, args: form.args.split(/\s+/).filter(Boolean), url: form.url, token: form.token, secrets: env, bots: scope };
       const c = await api.addConnector(body);
-      onAdded(`${c.title || c.name} added. Use Test to check it starts.`);
+      onAdded(c.transport === 'http' ? `${c.title || c.name} added.` : `${c.title || c.name} added. Use Test to check it starts.`, c);
     } catch (e: any) { setErr(e.message); setBusy(false); }
   };
   const title = preset ? `Add ${preset.title}` : what === 'json' ? 'Paste a config' : 'Your own MCP server';
@@ -113,7 +172,7 @@ function AddConnector({ what, bots, onClose, onAdded }: { what: Preset | 'custom
               <input id={`c-${s.key}`} type="password" autoComplete="off" value={secrets[s.key] || ''} onChange={(e) => setSecrets({ ...secrets, [s.key]: e.target.value })} /></div>
           ))}
           {preset.folder ? <div className="field"><label htmlFor="c-folder">{preset.folder}</label><input id="c-folder" value={form.folder} placeholder="C:\Users\you\Documents\Notes" onChange={(e) => setForm({ ...form, folder: e.target.value })} /></div> : null}
-          <p className="hint">Keys are kept in this computer's keychain. <a href={preset.docs} target="_blank" rel="noreferrer noopener">How to get one</a></p>
+          <p className="hint">Runs on this computer. <a href={preset.docs} target="_blank" rel="noreferrer noopener">About this server</a></p>
         </>
       ) : what === 'json' ? (
         <div className="field"><label htmlFor="c-json">Config</label>
@@ -129,8 +188,8 @@ function AddConnector({ what, bots, onClose, onAdded }: { what: Preset | 'custom
           </div>
           {form.transport === 'http' ? (
             <>
-              <div className="field"><label htmlFor="c-url">URL</label><input id="c-url" value={form.url} placeholder="https://example.com/mcp" onChange={(e) => setForm({ ...form, url: e.target.value })} /></div>
-              <div className="field"><label htmlFor="c-tok">Bearer token (optional)</label><input id="c-tok" type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} /></div>
+              <div className="field"><label htmlFor="c-url">URL</label><input id="c-url" value={form.url} placeholder="https://example.com/mcp" onChange={(e) => setForm({ ...form, url: e.target.value })} />
+                <small>If the server asks you to sign in, its sign-in page opens next.</small></div>
             </>
           ) : (
             <>
@@ -138,8 +197,11 @@ function AddConnector({ what, bots, onClose, onAdded }: { what: Preset | 'custom
                 <div className="field"><label htmlFor="c-cmd">Command</label><input id="c-cmd" value={form.command} placeholder="npx" onChange={(e) => setForm({ ...form, command: e.target.value })} /></div>
                 <div className="field"><label htmlFor="c-args">Arguments</label><input id="c-args" value={form.args} placeholder="-y @scope/server" onChange={(e) => setForm({ ...form, args: e.target.value })} /></div>
               </div>
-              <div className="field"><label htmlFor="c-env">Keys (one NAME=value per line, kept as secrets)</label>
-                <textarea id="c-env" className="mono" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="API_KEY=..." /></div>
+              <details className="more">
+                <summary><Icon name="chevron" />Settings for the program</summary>
+                <div className="field"><label htmlFor="c-env">Environment (one NAME=value per line, kept in the keychain)</label>
+                  <textarea id="c-env" className="mono" rows={3} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder="NAME=value" /></div>
+              </details>
             </>
           )}
         </>
@@ -172,7 +234,8 @@ export function BotConnectors({ bot, notify, onManage }: { bot: Bot; notify: Not
         <ul className="routinelist">
           {list.map((c) => (
             <li key={c.name}>
-              <span className="rname"><b>{c.title || c.name}</b><small>{c.transport === 'http' ? 'Online' : 'On this computer'}</small></span>
+              <Logo k={c.preset || c.name} title={c.title || c.name} />
+              <span className="rname"><b>{c.title || c.name}</b><small>{c.auth && c.signedIn === false ? 'Not signed in' : c.transport === 'http' ? 'Online' : 'On this computer'}</small></span>
               <button className={`switch ${onFor(c, bot.id) ? 'on' : ''}`} role="switch" aria-checked={onFor(c, bot.id)} aria-label={`${c.title || c.name} for ${bot.name}`} onClick={() => flip(c)} />
             </li>
           ))}

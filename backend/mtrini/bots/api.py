@@ -5,8 +5,8 @@ import asyncio
 import json
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .. import bots, memory
@@ -309,6 +309,49 @@ def connectors_add(body: dict):
 def connectors_import(body: dict):
     try:
         return connectors.import_json(str(body.get("text") or ""), body.get("bots"))
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.get("/connectors/callback", response_class=HTMLResponse)
+def connectors_callback(state: str = "", code: str = "", error: str = "", error_description: str = ""):
+    """The service sends you back here after you sign in on its page."""
+    import html as _html
+    if error:
+        title, text = "Not connected", error_description or error
+    else:
+        try:
+            c = connectors.finish_sign_in(state, code)
+            title, text = f"Connected to {c['title']}", "You can close this tab and go back to Mtrini Bots."
+            runner.publish({"type": "connectors"})
+        except bots.BotError as e:
+            title, text = "Not connected", str(e)
+    return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><title>{_html.escape(title)}</title>
+<body style="font:15px/22px system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#fafafa;color:#111">
+<div style="text-align:center"><h1 style="font-size:20px;font-weight:600;margin:0 0 8px">{_html.escape(title)}</h1>
+<p style="margin:0;color:#555">{_html.escape(text)}</p></div><script>setTimeout(()=>window.close(),2500)</script></body>""")
+
+
+@router.post("/connectors/{name}/signin")
+def connectors_signin(name: str, request: Request):
+    import webbrowser
+    redirect = str(request.base_url).rstrip("/") + "/api/bots/connectors/callback"
+    try:
+        out = connectors.sign_in(name, redirect)
+    except bots.BotError as e:
+        raise _fail(e) from None
+    if out.get("url"):
+        try:
+            webbrowser.open(out["url"])
+        except Exception:
+            pass  # the app shows the link too
+    return out
+
+
+@router.post("/connectors/{name}/signout")
+def connectors_signout(name: str):
+    try:
+        return connectors.sign_out(name)
     except bots.BotError as e:
         raise _fail(e) from None
 

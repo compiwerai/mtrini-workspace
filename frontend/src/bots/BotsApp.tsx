@@ -225,14 +225,14 @@ export default function BotsApp() {
         <div className="sidefoot">
           <button className={`navrow ${view.kind === 'home' ? 'on' : ''}`} onClick={() => setView({ kind: 'home' })}><Icon name="home" /><span className="grow">Home</span></button>
           <button className={`navrow ${view.kind === 'inbox' ? 'on' : ''}`} title="Inbox" onClick={() => setView({ kind: 'inbox' })}>
-            <Icon name="inbox" /><span className="grow">Inbox</span>{unread ? <span className="count" aria-label={`${unread} unread`}>{unread}</span> : null}
+            <Icon name="inbox" /><span className="grow">Inbox</span>{unread ? <span key={unread} className="count" aria-label={`${unread} unread`}>{unread}</span> : null}
           </button>
           <button className="navrow" onClick={() => setSettings('connectors')}><Icon name="apps" /><span className="grow">Connect apps</span></button>
           <button className="navrow" onClick={() => setSettings('general')}><Icon name="gear" /><span className="grow">Settings</span><kbd>Ctrl ,</kbd></button>
         </div>
       </aside>
 
-      <main className="main">
+      <main className="main" key={view.kind === 'bot' ? `bot-${view.id}` : view.kind}>
         {view.kind === 'home' || (view.kind === 'bot' && !current) ? (
           <Home bots={bots} items={items} loaded={loaded} openBot={open} notify={notify} searchRef={search}
             onImport={() => setImporting(true)} onCreated={(b) => loadBots().then(() => open(b.id))} />

@@ -78,20 +78,82 @@ def test_test_lists_tools_and_remove_forgets_the_key(echo):
     assert connectors._secret("echo", "ECHO_KEY") == ""
 
 
-def test_catalog_asks_for_what_it_needs(tmp_path):
-    with pytest.raises(bots.BotError, match="GitHub personal access token"):
-        connectors.add({"preset": "github"})
-    with pytest.raises(bots.BotError, match="NOTION_TOKEN"):
-        connectors.add({"preset": "notion"})
+def _fake_service(seen):
+    """A service that wants sign-in, like Notion's: 401, metadata, registration, tokens."""
+    import httpx
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        u = str(req.url)
+        seen.append((req.method, u, req.content.decode() if req.content else ""))
+        if u == "https://mcp.example.com/mcp" and req.method == "POST":
+            return httpx.Response(401, headers={"WWW-Authenticate": 'Bearer resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="read"'})
+        if u.endswith("/.well-known/oauth-protected-resource/mcp"):
+            return httpx.Response(200, json={"resource": "https://mcp.example.com/mcp", "authorization_servers": ["https://auth.example.com"]})
+        if u == "https://auth.example.com/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json={"authorization_endpoint": "https://auth.example.com/authorize",
+                                             "token_endpoint": "https://auth.example.com/token", "registration_endpoint": "https://auth.example.com/register"})
+        if u == "https://auth.example.com/register":
+            return httpx.Response(201, json={"client_id": "cid-1"})
+        if u == "https://auth.example.com/token":
+            body = req.content.decode()
+            if "grant_type=refresh_token" in body:
+                return httpx.Response(200, json={"access_token": "at-2", "expires_in": 3600})
+            return httpx.Response(200, json={"access_token": "at-1", "refresh_token": "rt-1", "expires_in": 1})
+        return httpx.Response(404)
+    return lambda: httpx.Client(transport=httpx.MockTransport(handle))
+
+
+def test_sign_in_instead_of_a_token(monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+
+    from mtrini.bots import oauth
+    seen = []
+    monkeypatch.setattr(oauth, "client", _fake_service(seen))
+    monkeypatch.setattr(connectors, "CATALOG", [{"key": "ex", "name": "ex", "title": "Example", "auth": "oauth",
+                                                 "transport": "http", "url": "https://mcp.example.com/mcp"}])
+    c = connectors.add({"preset": "ex"})
+    assert c["auth"] == "oauth" and c["signedIn"] is False and "token" not in [s["key"] for s in c["secrets"]]
+    redirect = "http://127.0.0.1:8789/api/bots/connectors/callback"
+    url = connectors.sign_in("ex", redirect)["url"]
+    q = parse_qs(urlsplit(url).query)
+    assert url.startswith("https://auth.example.com/authorize?") and q["client_id"] == ["cid-1"] and q["redirect_uri"] == [redirect]
+    assert q["code_challenge_method"] == ["S256"] and q["resource"] == ["https://mcp.example.com/mcp"] and q["scope"] == ["read"]
+    with pytest.raises(bots.BotError, match="old"):
+        connectors.finish_sign_in("not-a-state", "x")
+    done = connectors.finish_sign_in(q["state"][0], "the-code")
+    assert done["signedIn"] is True
+    sent = next(b for m, u, b in seen if u.endswith("/token"))
+    assert "code_verifier=" in sent and "code=the-code" in sent
+    assert "at-1" not in (bots.home() / "connectors.json").read_text(encoding="utf-8")  # tokens live in the keychain
+    # the token ran out: it is refreshed before the bot uses the connector
+    assert connectors.for_bot("anyone")[0]["token"] == "at-2"
+    connectors.sign_out("ex")
+    assert connectors.listing()["connectors"][0]["signedIn"] is False
+
+
+def test_a_service_that_does_not_let_apps_register_says_so(monkeypatch):
+    import httpx
+
+    from mtrini.bots import oauth
+
+    def handle(req):
+        if req.method == "POST":
+            return httpx.Response(401, headers={"WWW-Authenticate": "Bearer"})
+        if str(req.url) == "https://closed.example.com/.well-known/oauth-authorization-server":
+            return httpx.Response(200, json={"authorization_endpoint": "https://closed.example.com/a", "token_endpoint": "https://closed.example.com/t"})
+        return httpx.Response(404)
+    monkeypatch.setattr(oauth, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle)))
+    connectors.add({"name": "closed", "transport": "http", "url": "https://closed.example.com/mcp"})
+    with pytest.raises(bots.BotError, match="only lets apps it already knows"):
+        connectors.sign_in("closed", "http://127.0.0.1/cb")
+
+
+def test_catalog_has_no_token_boxes(tmp_path):
+    for p in connectors.catalog():
+        assert not p.get("token") and not p.get("secrets"), p["key"]
+        assert p.get("auth") in ("oauth", "gh") or p["transport"] == "stdio"
     with pytest.raises(bots.BotError, match="folder"):
         connectors.add({"preset": "filesystem", "folder": str(tmp_path / "nope")})
-    gh = connectors.add({"preset": "github", "token": "ghp_x"})
-    assert gh["transport"] == "http" and gh["token"] is True and gh["title"] == "GitHub"
-    assert next(p for p in connectors.catalog() if p["key"] == "github")["added"] is True
-    with pytest.raises(bots.BotError, match="already"):
-        connectors.add({"preset": "github", "token": "ghp_y"})
-    run = connectors.for_bot("anyone")[0]
-    assert run["token"] == "ghp_x" and run["url"].startswith("https://")
 
 
 def test_import_a_claude_desktop_config_keeps_env_as_secrets(echo):

@@ -99,6 +99,8 @@ export const api = {
   importConnectors: (text: string, bots?: 'all' | string[]) => post<{ added: Connector[]; errors: string[] }>('/api/bots/connectors/import', { text, bots }),
   updateConnector: (name: string, patch: Record<string, unknown>) => call<Connector>(`/api/bots/connectors/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   removeConnector: (name: string) => call<{ ok: boolean }>(`/api/bots/connectors/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  signIn: (name: string) => post<{ url?: string; signedIn?: boolean }>(`/api/bots/connectors/${encodeURIComponent(name)}/signin`),
+  signOut: (name: string) => post<Connector>(`/api/bots/connectors/${encodeURIComponent(name)}/signout`),
   testConnector: (name: string) => post<{ tools: { name: string; description: string }[]; error: string }>(`/api/bots/connectors/${encodeURIComponent(name)}/test`),
   health: () => call<{ ok: boolean; version: string }>('/api/health'),
   rules: (id: string) => call<{ rules: string[] }>(`/api/bots/${id}/rules`),
@@ -136,9 +138,9 @@ export function until(ts: number, now = Date.now() / 1000): string {
 
 export type Connector = {
   name: string; title: string; preset: string; transport: 'stdio' | 'http'; command?: string; args?: string[]; url?: string;
-  enabled: boolean; bots: 'all' | string[]; secrets: { key: string; set: boolean }[]; token: boolean; ready: boolean;
+  enabled: boolean; bots: 'all' | string[]; secrets: { key: string; set: boolean }[]; token: boolean; ready: boolean; auth?: '' | 'oauth' | 'gh'; signedIn?: boolean;
 };
 export type Preset = {
-  key: string; name: string; title: string; blurb: string; transport: 'stdio' | 'http'; docs: string; token?: string; folder?: string;
+  key: string; name: string; title: string; blurb: string; transport: 'stdio' | 'http'; docs: string; token?: string; folder?: string; auth?: '' | 'oauth' | 'gh';
   secrets?: { key: string; label: string }[]; added: boolean; available: boolean; needsName: string; needsUrl: string;
 };

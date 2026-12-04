@@ -7,27 +7,42 @@ in the server's environment only when it starts. A bot asks before it uses a con
 from __future__ import annotations
 
 import json
+import secrets
 import shutil
+import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 from .. import mcp
 from ..config import delete_secret, get_secret, set_secret, user_dir
-from . import BotError, files_dir, home, list_bots
+from . import BotError, files_dir, home, list_bots, oauth
 
 SERVICE = "mtrini-bots-connector"
 
-# Ready-made connectors. Each is a published MCP server; `needs` is the program that runs it.
+# Ready-made connectors. Services you sign in to on their own page (OAuth), never by pasting a token, and
+# servers that run on this computer and need no account. `needs` is the program that runs it.
+SIGN_IN = "Sign in on the service's own page. Mtrini Bots never sees your password."
 CATALOG: list[dict[str, Any]] = [
-    {"key": "github", "name": "github", "title": "GitHub", "blurb": "Issues, pull requests, code and repos.",
-     "transport": "http", "url": "https://api.githubcopilot.com/mcp/", "token": "GitHub personal access token",
-     "docs": "https://github.com/github/github-mcp-server"},
-    {"key": "notion", "name": "notion", "title": "Notion", "blurb": "Search, read and update your Notion pages.",
-     "transport": "stdio", "command": "npx", "args": ["-y", "@notionhq/notion-mcp-server"], "needs": "node",
-     "secrets": [{"key": "NOTION_TOKEN", "label": "Notion integration token"}], "docs": "https://github.com/makenotion/notion-mcp-server"},
-    {"key": "brave", "name": "brave-search", "title": "Brave Search", "blurb": "Web, news and image search with your own key.",
-     "transport": "stdio", "command": "npx", "args": ["-y", "@brave/brave-search-mcp-server"], "needs": "node",
-     "secrets": [{"key": "BRAVE_API_KEY", "label": "Brave Search API key"}], "docs": "https://github.com/brave/brave-search-mcp-server"},
+    {"key": "github", "name": "github", "title": "GitHub", "blurb": "Issues, pull requests, code and repos.", "auth": "gh", "needs": "gh",
+     "transport": "http", "url": "https://api.githubcopilot.com/mcp/", "docs": "https://github.com/github/github-mcp-server"},
+    {"key": "notion", "name": "notion", "title": "Notion", "blurb": "Search, read and update your pages.", "auth": "oauth",
+     "transport": "http", "url": "https://mcp.notion.com/mcp", "docs": "https://developers.notion.com/docs/mcp"},
+    {"key": "linear", "name": "linear", "title": "Linear", "blurb": "Issues, projects and cycles.", "auth": "oauth",
+     "transport": "http", "url": "https://mcp.linear.app/mcp", "docs": "https://linear.app/docs/mcp"},
+    {"key": "atlassian", "name": "atlassian", "title": "Jira and Confluence", "blurb": "Tickets and pages in Atlassian.", "auth": "oauth",
+     "transport": "http", "url": "https://mcp.atlassian.com/v1/mcp", "docs": "https://www.atlassian.com/platform/remote-mcp-server"},
+    {"key": "sentry", "name": "sentry", "title": "Sentry", "blurb": "Errors and issues in your apps.", "auth": "oauth",
+     "transport": "http", "url": "https://mcp.sentry.dev/mcp", "docs": "https://docs.sentry.io/product/sentry-mcp/"},
+    {"key": "stripe", "name": "stripe", "title": "Stripe", "blurb": "Customers, payments and invoices.", "auth": "oauth",
+     "transport": "http", "url": "https://mcp.stripe.com", "docs": "https://docs.stripe.com/mcp"},
+    {"key": "canva", "name": "canva", "title": "Canva", "blurb": "Find and make designs.", "auth": "oauth",
+     "transport": "http", "url": "https://mcp.canva.com/mcp", "docs": "https://www.canva.dev/docs/connect/canva-mcp-server-setup/"},
+    {"key": "vercel", "name": "vercel", "title": "Vercel", "blurb": "Projects, deployments and logs.", "auth": "oauth",
+     "transport": "http", "url": "https://mcp.vercel.com", "docs": "https://vercel.com/docs/mcp/vercel-mcp"},
+    {"key": "huggingface", "name": "huggingface", "title": "Hugging Face", "blurb": "Models, datasets, papers and Spaces.", "auth": "oauth",
+     "transport": "http", "url": "https://huggingface.co/mcp", "docs": "https://huggingface.co/settings/mcp"},
     {"key": "filesystem", "name": "files", "title": "Folder on this PC", "blurb": "Read and write files in one folder you choose.",
      "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem"], "needs": "node",
      "folder": "Folder the bots may use", "docs": "https://github.com/modelcontextprotocol/servers/tree/main/src/filesystem"},
@@ -44,7 +59,8 @@ CATALOG: list[dict[str, Any]] = [
      "transport": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-sequential-thinking"], "needs": "node",
      "docs": "https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking"},
 ]
-NEEDS = {"node": ("npx", "Node.js", "https://nodejs.org"), "uv": ("uvx", "uv", "https://docs.astral.sh/uv/")}
+NEEDS = {"node": ("npx", "Node.js", "https://nodejs.org"), "uv": ("uvx", "uv", "https://docs.astral.sh/uv/"),
+         "gh": ("gh", "GitHub CLI", "https://cli.github.com")}
 
 
 def _path() -> Path:
@@ -76,9 +92,128 @@ def _public(c: dict[str, Any]) -> dict[str, Any]:
     out = {k: v for k, v in c.items() if k != "env"}
     out["secrets"] = [{"key": k, "set": bool(_secret(c["name"], k))} for k in c.get("secretKeys", [])]
     out["token"] = bool(_secret(c["name"], "token")) if c.get("transport") == "http" else False
+    out.pop("oauth", None)
+    auth = c.get("auth", "")
+    out["auth"] = auth
+    out["signedIn"] = bool(_tokens(c).get("access")) if auth == "oauth" else bool(_gh_token()) if auth == "gh" else True
     prog = c.get("command", "")
     out["ready"] = c.get("transport") == "http" or _has(prog)
     return out
+
+
+# ---- signing in ----
+_pending: dict[str, dict[str, Any]] = {}
+_lock = threading.Lock()
+
+
+def _tokens(c: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return json.loads(_secret(c["name"], "oauth") or "{}")
+    except ValueError:
+        return {}
+
+
+def _save_tokens(name: str, tokens: dict[str, Any]) -> None:
+    set_secret(user_dir(), SERVICE, f"{name}/oauth", json.dumps(tokens))
+
+
+_GH: dict[str, Any] = {"at": 0.0, "token": ""}
+
+
+def _gh_token() -> str:
+    """Your GitHub CLI sign-in (`gh auth login`), read from gh itself; cached for a few minutes."""
+    if time.time() - _GH["at"] < 300:
+        return _GH["token"]
+    exe = shutil.which("gh")
+    token = ""
+    if exe:
+        from ..proc import NO_WINDOW
+        try:
+            r = subprocess.run([exe, "auth", "token"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL, **NO_WINDOW)
+            token = r.stdout.strip() if r.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            token = ""
+    _GH.update({"at": time.time(), "token": token})
+    return token
+
+
+def sign_in(name: str, redirect: str) -> dict[str, Any]:
+    """Start signing in: returns the service's own sign-in page to open in the browser."""
+    items = _load()
+    c = next((x for x in items if x["name"] == name), None)
+    if c is None:
+        raise BotError("Unknown connector.")
+    if c.get("transport") != "http":
+        raise BotError("This connector runs on this computer and needs no sign-in.")
+    if c.get("auth") == "gh":
+        _GH["at"] = 0.0
+        if not _gh_token():
+            raise BotError("Sign in to the GitHub CLI first: run gh auth login in a terminal, then try again.")
+        return {"signedIn": True}
+    try:
+        info = oauth.discover(c["url"])
+        if info is None:
+            c["auth"] = ""
+            _save(items)
+            return {"signedIn": True}  # this server does not ask for sign-in
+        reg = c.get("oauth") or {}
+        if reg.get("redirect") != redirect or reg.get("register") != info.get("register") or not reg.get("client_id"):
+            app = oauth.register(info, redirect)
+            reg = {"client_id": app["client_id"], "redirect": redirect, "register": info.get("register", "")}
+            if app["client_secret"]:
+                set_secret(user_dir(), SERVICE, f"{name}/client_secret", app["client_secret"])
+        c["oauth"] = {**reg, "info": info}
+        c["auth"] = "oauth"
+        _save(items)
+    except oauth.OAuthError as e:
+        raise BotError(str(e)) from None
+    verifier, challenge = oauth.pkce()
+    state = secrets.token_urlsafe(24)
+    with _lock:
+        for k in [k for k, v in _pending.items() if v["until"] < time.time()]:
+            _pending.pop(k, None)
+        _pending[state] = {"name": name, "verifier": verifier, "redirect": redirect, "until": time.time() + oauth.PENDING_TTL}
+    return {"url": oauth.authorize_url(info, reg["client_id"], redirect, state, challenge)}
+
+
+def finish_sign_in(state: str, code: str) -> dict[str, Any]:
+    with _lock:
+        p = _pending.pop(state, None)
+    if not p or p["until"] < time.time():
+        raise BotError("That sign-in is old or was not started here. Start it again from Mtrini Bots.")
+    c = next((x for x in _load() if x["name"] == p["name"]), None)
+    if c is None or not c.get("oauth"):
+        raise BotError("That connector is gone.")
+    app = {"client_id": c["oauth"]["client_id"], "client_secret": _secret(c["name"], "client_secret")}
+    try:
+        tokens = oauth.exchange(c["oauth"]["info"], app, code, p["verifier"], p["redirect"])
+    except oauth.OAuthError as e:
+        raise BotError(str(e)) from None
+    _save_tokens(c["name"], tokens)
+    return _public(c)
+
+
+def sign_out(name: str) -> dict[str, Any]:
+    c = next((x for x in _load() if x["name"] == name), None)
+    if c is None:
+        raise BotError("Unknown connector.")
+    try:
+        delete_secret(user_dir(), SERVICE, f"{name}/oauth")
+    except Exception:
+        pass
+    return _public(c)
+
+
+def _access(c: dict[str, Any]) -> str:
+    """A fresh access token for a signed-in connector, refreshed when it is about to run out."""
+    t = _tokens(c)
+    if t.get("expires") and t["expires"] - 60 < time.time() and t.get("refresh") and c.get("oauth"):
+        try:
+            t = oauth.refresh(c["oauth"]["info"], {"client_id": c["oauth"]["client_id"], "client_secret": _secret(c["name"], "client_secret")}, t)
+            _save_tokens(c["name"], t)
+        except oauth.OAuthError:
+            pass  # the server will say no, and the connector shows "Sign in again"
+    return str(t.get("access") or "")
 
 
 def catalog() -> list[dict[str, Any]]:
@@ -137,7 +272,9 @@ def add(body: dict[str, Any]) -> dict[str, Any]:
             set_secret(user_dir(), SERVICE, f"{srv['name']}/{k}", secrets[k].strip())
     if token:
         set_secret(user_dir(), SERVICE, f"{srv['name']}/token", token)
-    entry = {**{k: v for k, v in srv.items() if k != "env"}, "env": {}, "secretKeys": keys, "preset": base.get("key", ""),
+    if base.get("needs") and not _has(NEEDS[base["needs"]][0]):
+        raise BotError(f"{base['title']} needs {NEEDS[base['needs']][1]} on this computer first.")
+    entry = {**{k: v for k, v in srv.items() if k != "env"}, "env": {}, "secretKeys": keys, "preset": base.get("key", ""), "auth": base.get("auth", ""),
              "title": base.get("title") or str(body.get("title") or srv["name"]), "bots": _bots_value(body.get("bots"))}
     items.append(entry)
     _save(items)
@@ -190,7 +327,7 @@ def remove(name: str) -> None:
     c = next((x for x in items if x["name"] == name), None)
     if c is None:
         return
-    for k in [*c.get("secretKeys", []), "token"]:
+    for k in [*c.get("secretKeys", []), "token", "oauth", "client_secret"]:
         try:
             delete_secret(user_dir(), SERVICE, f"{name}/{k}")
         except Exception:
@@ -201,7 +338,9 @@ def remove(name: str) -> None:
 def _runnable(c: dict[str, Any]) -> dict[str, Any]:
     """The server as the MCP client runs it, keys filled in from the keychain."""
     if c.get("transport") == "http":
-        return {"name": c["name"], "transport": "http", "url": c["url"], "enabled": True, "token": _secret(c["name"], "token")}
+        auth = c.get("auth")
+        token = _access(c) if auth == "oauth" else _gh_token() if auth == "gh" else _secret(c["name"], "token")
+        return {"name": c["name"], "transport": "http", "url": c["url"], "enabled": True, "token": token}
     env = {**(c.get("env") or {}), **{k: _secret(c["name"], k) for k in c.get("secretKeys", [])}}
     return {"name": c["name"], "transport": "stdio", "command": shutil.which(c["command"]) or c["command"],
             "args": c.get("args", []), "env": {k: v for k, v in env.items() if v}, "enabled": True}
@@ -230,7 +369,13 @@ async def test(name: str) -> dict[str, Any]:
         raise BotError("Unknown connector.")
     if c.get("transport") != "http" and not _has(c.get("command", "")):
         raise BotError(f"{c.get('command')} is not installed on this computer.")
+    if c.get("auth") == "oauth" and not _tokens(c).get("access"):
+        return {"tools": [], "error": "Not signed in yet."}
+    if c.get("auth") == "gh" and not _gh_token():
+        return {"tools": [], "error": "Sign in to the GitHub CLI first: run gh auth login in a terminal."}
     _, tools, error = await mcp._server_tools(home(), _runnable(c))
+    if "401" in error or "Unauthorized" in error:
+        error = "The service said no: sign in again."
     return {"tools": [{"name": t["name"], "description": str(t.get("description") or "")[:200]} for t in tools], "error": error}
 
 
