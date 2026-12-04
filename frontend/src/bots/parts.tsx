@@ -42,6 +42,8 @@ const PATHS: Record<string, string> = {
   spark: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.500 2.500M15.500 15.500L18 18M18 6l-2.500 2.500M8.500 15.500L6 18',
   agent: 'M12 3l8 4.500v9L12 21l-8-4.500v-9L12 3zM12 12l8-4.500M12 12v9M12 12L4 7.500',
   shield: 'M12 3l7 3v6c0 4.500-3 7.500-7 9-4-1.500-7-4.500-7-9V6l7-3z',
+  skill: 'M6 4h9a4 4 0 0 1 4 4v12H10a4 4 0 0 1-4-4V4zM10 9h5M10 13h5',
+  people: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20c0-3 2.700-5 6-5s6 2 6 5M16 5.200a3 3 0 0 1 0 5.600M18 15.300c1.800.6 3 2.300 3 4.700',
 };
 
 export function Icon({ name }: { name: keyof typeof PATHS | string }) {

@@ -184,4 +184,7 @@ async def run_external(root: Path, cli_id: str, model: str, user_text: str, perm
         _log(root, thread_id, "assistant", f"Error: {msg}")
         yield {"type": "error", "message": msg}
         return
+    if not final and not last_text and cli_id in agent_cli.PLAIN:  # a program that prints its answer as plain text
+        final = "\n".join(plain).strip()
+        _log(root, thread_id, "assistant", final)
     yield {"type": "done", "content": final or last_text, "steps": steps, "via": cli_id}

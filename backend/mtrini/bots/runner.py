@@ -15,7 +15,7 @@ from typing import Any
 
 from .. import bots
 from ..config import provider_settings
-from . import routines
+from . import routines, skills
 
 ONE_AT_A_TIME = {"free", "compiwer-free"}  # the free models answer one request at a time per install
 RETRIES, RETRY_WAIT, MAX_WAIT = 3, 20, 15 * 60
@@ -58,7 +58,7 @@ def persona(bot: bots.Bot) -> str:
 
 def _now_note(source: str, routine: dict | None) -> str:
     now = dt.datetime.now()
-    where = {"chat": "the user, in the app", "telegram": "the user, on Telegram",
+    where = {"chat": "the user, in the app", "telegram": "the user, on Telegram", "mcp": "an agent the user runs (Claude Code or another MCP client), asking on the user's behalf",
              "first-run": "Mtrini Bots itself: the user just opened the app for the first time and is watching"}.get(source, source)
     if routine:
         where = f"your routine \"{routine.get('title', '')}\" (nobody is watching: report to the inbox)"
@@ -174,6 +174,13 @@ async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, re
     root = bots.files_dir(bot.id)
     settings = provider_settings(root, bot.provider)
     is_cli = bot.provider in agent_cli.CLIS
+    note = "" if resume else _now_note(source, routine)
+    if not resume:
+        try:
+            extra = skills.context(bot.id, text, root)
+        except Exception:  # noqa: BLE001  (a broken skill never stops a turn)
+            extra = ""
+        note = f"{note}\n\n{extra}" if extra else note
     steps: list[dict[str, Any]] = []
     final, error, pending = "", "", None
     message, tries, waited = text, 0, 0.0
@@ -185,7 +192,7 @@ async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, re
                     root, bot.provider, bot.model, message, [], "ask" if is_cli else "bot", settings,
                     effort=bot.effort, thread_id=bots.session_id(bot), resume=resume,
                     system_base="" if is_cli else persona(bot), system_extra=persona(bot) if is_cli else "",
-                    context="" if resume else _now_note(source, routine)):
+                    context=note):
                 t = ev.get("type")
                 if t == "tool_start":
                     step = {"tool": ev.get("tool", ""), "label": step_label(ev.get("tool", ""), ev.get("args") or {}), "ok": None}

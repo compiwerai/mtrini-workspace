@@ -33,8 +33,13 @@ function mockApi() {
     if (url === '/api/bots/templates') return ok({ templates: [
       { key: 'chief', name: 'Atlas', role: 'Chief of staff', instructions: 'Keep me on top of my day.', mascot: 'camel', routines: ['Morning briefing'] },
       { key: 'blank', name: '', role: '', instructions: '', mascot: '', routines: [] }] });
-    if (url === '/api/providers') return ok({ providers: [{ id: 'free', configured: true, kind: 'chat', free: true }] });
+    if (url === '/api/providers') return ok({ providers: [{ id: 'free', configured: true, kind: 'chat', free: true },
+      { id: 'claude-code', label: 'Claude Code (your subscription)', configured: true, kind: 'chat', agentCli: true }] });
+    if (url.startsWith('/api/models?provider=claude-code')) return ok({ models: [{ id: 'default', label: 'Claude Code default' }, { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' }, { id: 'opus', label: 'Opus' }] });
     if (url.startsWith('/api/models')) return ok({ models: [{ id: 'm', label: 'Mtrini Free' }] });
+    if (url === '/api/bots/agents') return ok({ claude: true, mcpUrl: 'http://127.0.0.1:8789/api/bots/mcp', agents: [
+      { id: 'claude-code', label: 'Claude Code (your subscription)', installed: true, hint: '', logo: 'claude', custom: false, command: '' },
+      { id: 'hermes', label: 'Hermes Agent (your setup)', installed: false, hint: 'Not installed.', logo: '', custom: false, command: '' }] });
     if (url.endsWith('/conversation')) return ok({ messages: state.conversation, state: { status: 'idle', label: '', since: 0 }, busy: false });
     if (url.endsWith('/message')) return ok({ ok: true });
     if (url.endsWith('/resolve')) { state.inbox = state.inbox.map((i) => (i.kind === 'approval' ? { ...i, state: 'approved', read: true } : i)); return ok({}); }
@@ -185,6 +190,30 @@ describe('Mtrini Bots', () => {
     fireEvent.click(await screen.findByRole('radio', { name: 'Deep' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout' && c.method === 'PATCH')?.body).toMatchObject({ effort: 'xhigh' }));
+  });
+
+  it('switches the model right from the prompt box, agents included', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Model: / }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Claude Code (your subscription)' }));
+    expect(await screen.findByText('Agent')).toBeTruthy();
+    expect(await screen.findByText('claude-opus-5-5')).toBeTruthy();  // the full model id, not only its name
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude Opus 5.5' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout' && c.method === 'PATCH')?.body).toEqual({ provider: 'claude-code', model: 'claude-opus-5-5' }));
+  });
+
+  it('lists agents on this computer and adds Mtrini Bots to Claude Code', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Settings/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Agents' }));
+    expect(await screen.findByText('Hermes Agent (your setup)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Claude Code' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/bots/agents/claude-code/link' && c.method === 'POST')).toBe(true));
+    fireEvent.click(screen.getAllByRole('button', { name: 'New bot with it' })[0]);
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'New bot' })).toBeTruthy());
   });
 
   it('renders bot text safely', () => {

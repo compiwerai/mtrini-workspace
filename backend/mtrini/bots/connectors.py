@@ -226,6 +226,72 @@ def catalog() -> list[dict[str, Any]]:
     return out
 
 
+# ---- community connectors: the official MCP Registry ----
+REGISTRY = "https://registry.modelcontextprotocol.io/v0/servers"
+
+
+def _slug(text: str) -> str:
+    import re
+    s = re.sub(r"[^a-z0-9_-]+", "-", text.lower()).strip("-_")
+    return re.sub(r"-{2,}", "-", s)[:40].strip("-_") or "connector"
+
+
+def _community_item(server: dict[str, Any]) -> dict[str, Any] | None:
+    """A registry entry as something you can add here: an online URL, or an npm/PyPI package run on this PC.
+    Entries that need a pasted key or header are left out: connectors here sign in, or need nothing."""
+    name = str(server.get("name") or "")
+    title = str(server.get("title") or name.rsplit("/", 1)[-1].replace("-", " ").title())
+    base = {"id": name, "title": title[:60], "description": " ".join(str(server.get("description") or "").split())[:240],
+            "website": str(server.get("websiteUrl") or (server.get("repository") or {}).get("url") or ""),
+            "name": _slug(name.rsplit("/", 1)[-1] or title)}
+    for r in server.get("remotes") or []:
+        url = str(r.get("url") or "")
+        if r.get("type") == "streamable-http" and url.startswith("https://") and "{" not in url                 and not any(h.get("isRequired") for h in r.get("headers") or []):
+            return {**base, "transport": "http", "url": url, "where": "Online"}
+    for pk in server.get("packages") or []:
+        reg, ident = pk.get("registryType") or pk.get("registry_type"), str(pk.get("identifier") or "")
+        if any(v.get("isRequired") for v in pk.get("environmentVariables") or []) or not ident or pk.get("transport", {}).get("type", "stdio") != "stdio":
+            continue
+        if any(a.get("isRequired") for a in pk.get("packageArguments") or []):
+            continue
+        ver = str(pk.get("version") or "")
+        if reg == "npm":
+            return {**base, "transport": "stdio", "command": "npx", "args": ["-y", f"{ident}@{ver}" if ver else ident],
+                    "where": "On this computer", "needs": "node"}
+        if reg == "pypi":
+            return {**base, "transport": "stdio", "command": "uvx", "args": [f"{ident}=={ver}" if ver else ident],
+                    "where": "On this computer", "needs": "uv"}
+    return None
+
+
+def community(q: str = "", cursor: str = "", make=None) -> dict[str, Any]:
+    """Search community MCP servers in the official MCP Registry. Only names and addresses are fetched."""
+    import httpx
+    params = {"limit": 40, "version": "latest"}
+    if q.strip():
+        params["search"] = q.strip()[:80]
+    if cursor:
+        params["cursor"] = cursor
+    try:
+        with (make or (lambda: httpx.Client(timeout=15, follow_redirects=True)))() as c:
+            r = c.get(REGISTRY, params=params)
+            r.raise_for_status()
+            data = r.json()
+    except (httpx.HTTPError, ValueError):
+        raise BotError("Couldn't reach the MCP Registry. Check your connection and try again.") from None
+    have = {c["name"] for c in _load()}
+    out, seen = [], set()
+    for e in data.get("servers") or []:
+        item = _community_item(e.get("server") or e)
+        if item and item["id"] not in seen:
+            seen.add(item["id"])
+            item["added"] = item["name"] in have
+            if item.get("needs"):
+                item["missing"] = "" if _has(NEEDS[item["needs"]][0]) else NEEDS[item["needs"]][1]
+            out.append(item)
+    return {"servers": out, "next": (data.get("metadata") or {}).get("nextCursor") or ""}
+
+
 def listing() -> dict[str, Any]:
     return {"connectors": [_public(c) for c in _load()], "catalog": catalog()}
 

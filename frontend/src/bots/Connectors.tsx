@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { api, type Bot, type Connector, type Preset } from './api';
+import { api, type Bot, type Community, type Connector, type Preset } from './api';
 import { Dialog, Icon, Menu } from './parts';
 import { LOGOS } from './logos';
 
@@ -17,11 +17,31 @@ export function useConnectors() {
 
 const LOCAL_ICON: Record<string, string> = { filesystem: 'folder', fetch: 'globe', time: 'clock', memory: 'brain', thinking: 'spark' };
 
+// Gemini's current mark: the four-point spark in blue, with red, yellow and green blooming from its tips.
+function GeminiSpark({ d }: { d: string }) {
+  const id = React.useId().replace(/:/g, '');
+  return (
+    <svg viewBox="0 0 24 24">
+      <defs>
+        <clipPath id={`gs${id}`}><path d={d} /></clipPath>
+        <radialGradient id={`gr${id}`} cx="12" cy="0" r="10" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#FF4641" /><stop offset="1" stopColor="#FF4641" stopOpacity="0" /></radialGradient>
+        <radialGradient id={`gy${id}`} cx="0" cy="12" r="10" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#FFD500" /><stop offset="1" stopColor="#FFD500" stopOpacity="0" /></radialGradient>
+        <radialGradient id={`gg${id}`} cx="12" cy="24" r="11" gradientUnits="userSpaceOnUse"><stop offset="0" stopColor="#00B95C" /><stop offset="1" stopColor="#00B95C" stopOpacity="0" /></radialGradient>
+      </defs>
+      <g clipPath={`url(#gs${id})`}>
+        <rect width="24" height="24" fill="#3186FF" />
+        <rect width="24" height="24" fill={`url(#gy${id})`} /><rect width="24" height="24" fill={`url(#gg${id})`} /><rect width="24" height="24" fill={`url(#gr${id})`} />
+      </g>
+    </svg>
+  );
+}
+
 // A connector's face: the service's own logo when it has one, else a plain line icon.
 export function Logo({ k, title }: { k: string; title: string }) {
   const logo = LOGOS[k];
+  if (k === 'googlegemini' && logo) return <span className="cicon logo" aria-hidden="true"><GeminiSpark d={logo.d} /></span>;
   if (logo) {
-    const dark = logo.color === '#000000' || logo.color === '#181717';
+    const dark = ['#000000', '#181717', '#191919'].includes(logo.color);
     return <span className="cicon logo" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={logo.d} fill={dark ? 'currentColor' : logo.color} /></svg></span>;
   }
   return <span className="cicon" aria-hidden="true">{LOCAL_ICON[k] ? <Icon name={LOCAL_ICON[k]} /> : (title || '?').charAt(0).toUpperCase()}</span>;
@@ -123,6 +143,7 @@ export function ConnectorsPane({ bots, notify, onTelegram, telegramOn }: { bots:
           <button className="btn" onClick={onTelegram}>{telegramOn ? 'Connected' : 'Set up'}</button>
         </div>
       </div>
+      <CommunityConnectors notify={notify} onAdded={(c) => { load(); if (c.transport === 'http') signIn(c.name, c.title || c.name); else notify(`${c.title} added for all bots.`); }} />
       <div className="bar">
         <button className="btn" onClick={() => setAdding('custom')}><Icon name="plus" />Your own server</button>
         <button className="btn ghost" onClick={() => setAdding('json')}>Paste a config</button>
@@ -131,6 +152,54 @@ export function ConnectorsPane({ bots, notify, onTelegram, telegramOn }: { bots:
         setAdding(null); load(); notify(text);
         if (c && c.transport === 'http') signIn(c.name, c.title || c.name);
       }} /> : null}
+    </>
+  );
+}
+
+// Community connectors: any server in the official MCP Registry that signs in on its own page or needs no account.
+function CommunityConnectors({ notify, onAdded }: { notify: Notify; onAdded: (c: Connector) => void }) {
+  const [q, setQ] = useState('');
+  const [res, setRes] = useState<{ servers: Community[]; next: string; q: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const search = async (more = false) => {
+    setBusy(true); setErr('');
+    try {
+      const r = await api.communityConnectors(q, more && res ? res.next : '');
+      setRes((old) => ({ servers: more && old ? [...old.servers, ...r.servers] : r.servers, next: r.next, q }));
+    } catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+  const add = async (s: Community) => {
+    try {
+      const c = await api.addConnector({ name: s.name, title: s.title, transport: s.transport, url: s.url, command: s.command, args: s.args, bots: 'all' });
+      setRes((old) => old && { ...old, servers: old.servers.map((x) => (x.id === s.id ? { ...x, added: true } : x)) });
+      onAdded(c);
+    } catch (e: any) { notify(e.message, true); }
+  };
+  return (
+    <>
+      <h3>Community</h3>
+      <p className="hint">Thousands of servers people published to the official MCP Registry. Anyone can publish there, so add the ones you trust.</p>
+      <form className="linkrow" onSubmit={(e) => { e.preventDefault(); search(); }}>
+        <label htmlFor="cc-q" className="sr-only">Search community connectors</label>
+        <input id="cc-q" value={q} placeholder="Search: weather, calendar, maps, docs…" onChange={(e) => setQ(e.target.value)} />
+        <button className="btn" type="submit" disabled={busy}>{busy && !res ? 'Searching…' : 'Search'}</button>
+      </form>
+      {err ? <div className="err" role="alert">{err}</div> : null}
+      {res ? (res.servers.length === 0 ? <p className="hint">Nothing that signs in or runs without a key matched{res.q ? ` "${res.q}"` : ''}.</p> : (
+        <div className="catalog community">
+          {res.servers.map((s) => (
+            <div key={s.id} className="preset">
+              <span className="cicon letter" aria-hidden="true">{(s.title || s.name).slice(0, 1).toUpperCase()}</span>
+              <div className="grow"><b>{s.title}</b><small>{s.description || s.id}</small>
+                <small>{s.where}{s.website ? <> · <a href={s.website} target="_blank" rel="noreferrer noopener">Site</a></> : null}{s.missing ? ` · needs ${s.missing}` : ''}</small></div>
+              <button className="btn" disabled={s.added || !!s.missing} aria-label={`Add ${s.title}`} onClick={() => add(s)}>{s.added ? 'Added' : s.transport === 'http' ? 'Connect' : 'Add'}</button>
+            </div>
+          ))}
+        </div>
+      )) : null}
+      {res?.next ? <div className="bar"><button className="btn ghost" disabled={busy} onClick={() => search(true)}>{busy ? 'Loading…' : 'Show more'}</button></div> : null}
     </>
   );
 }
@@ -241,7 +310,7 @@ export function BotConnectors({ bot, notify, onManage }: { bot: Bot; notify: Not
           ))}
         </ul>
       )}
-      {['claude-code', 'codex-cli', 'gemini-cli', 'opencode'].includes(bot.provider) ? <p className="hint">This bot runs on its own CLI, which uses its own MCP settings, not these.</p> : null}
+      {(['claude-code', 'codex-cli', 'gemini-cli', 'opencode', 'hermes'].includes(bot.provider) || bot.provider.startsWith('agent-')) ? <p className="hint">This bot runs on its own agent, which uses its own MCP settings, not these.</p> : null}
     </section>
   );
 }

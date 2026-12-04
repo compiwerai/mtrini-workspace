@@ -47,6 +47,11 @@ CLIS: dict[str, CLI] = {c.id: c for c in (
         (("default", "OpenCode default"),)),
 )}
 
+# Agents another app adds at run time (Mtrini Bots adds Hermes and your own): how to start each, and which
+# ones print plain text instead of JSON lines.
+EXTRA_COMMANDS: dict[str, Any] = {}
+PLAIN: set[str] = set()
+
 _SAFE = re.compile(r"^[\w.:\-\[\]]{1,80}$")
 _SAFE_OC = re.compile(r"^[\w.:\-/#@]{1,120}$")  # OpenCode models look like provider/model#variant
 
@@ -236,6 +241,8 @@ def command(cli_id: str, exe: str, model: str, mode: str, session_id: str | None
         if model:
             cmd += ["-m", model]
         return cmd
+    if cli_id in EXTRA_COMMANDS:
+        return EXTRA_COMMANDS[cli_id](exe, oc_model or model, mode, sid or None)
     raise ValueError(cli_id)
 
 

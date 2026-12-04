@@ -12,9 +12,16 @@ from . import gemini_anthropic as _ga
 from . import huggingface as _hf
 from . import openai_compat as _compat
 
+# Providers another app adds at run time (Mtrini Bots adds Logosynth): a builder each, and their entries.
+EXTRA_BUILDERS: dict[str, Any] = {}
+EXTRA_META: list[dict[str, Any]] = []
+
 
 def build_provider(name: str, root: Path, settings: dict[str, Any] | None = None):
     from ..config import get_secret
+
+    if name in EXTRA_BUILDERS:
+        return EXTRA_BUILDERS[name](root, settings or {})
 
     s = settings or {}
     if name == "local":
@@ -153,4 +160,4 @@ def provider_meta() -> list[dict[str, Any]]:
                "fields": ["baseUrl", "model"], "hint": "Your own OpenAI-compatible provider; the key is optional"}
               for c in custom_providers()]
     built_in = ([COMPIWER_META] if _free.compiwer_relay_url() else []) + ([FREE_META] if _free.free_relay_url() else [])
-    return built_in + _agent_cli.meta() + PROVIDER_META + custom
+    return EXTRA_META + built_in + _agent_cli.meta() + PROVIDER_META + custom

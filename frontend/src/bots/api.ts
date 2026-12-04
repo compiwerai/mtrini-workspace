@@ -23,7 +23,7 @@ export type Routine = {
 export type Template = { key: string; name: string; role: string; instructions: string; mascot: string; routines: string[] };
 export type Telegram = { connected: boolean; paired: boolean; pairCode: string; defaultBot: string; username: string; running: boolean; error: string };
 export type Background = { keepRunning: boolean; autostart: boolean; installed: boolean; desktop: boolean; hasWork: boolean; staysOn: boolean };
-export type Provider = { id: string; label?: string; name?: string; configured: boolean; kind?: string; free?: boolean; agentCli?: boolean };
+export type Provider = { id: string; label?: string; name?: string; configured: boolean; kind?: string; free?: boolean; agentCli?: boolean; hint?: string };
 export type FirstRun = { state: 'none' | 'pending' | 'running' | 'done' | 'failed' | 'seen'; bot?: string; botName?: string; provider?: string; message?: Message };
 export type Recipe = {
   mtriniBot: 1; name: string; role: string; instructions: string; mascot: string; color: string;
@@ -101,6 +101,20 @@ export const api = {
   removeConnector: (name: string) => call<{ ok: boolean }>(`/api/bots/connectors/${encodeURIComponent(name)}`, { method: 'DELETE' }),
   signIn: (name: string) => post<{ url?: string; signedIn?: boolean }>(`/api/bots/connectors/${encodeURIComponent(name)}/signin`),
   signOut: (name: string) => post<Connector>(`/api/bots/connectors/${encodeURIComponent(name)}/signout`),
+  logosynth: () => call<{ connected: boolean; site: string }>('/api/bots/logosynth'),
+  logosynthKey: (key?: string) => post<{ connected: boolean; site: string }>('/api/bots/logosynth/key', key ? { key } : {}),
+  agents: () => call<{ agents: Agent[]; claude: boolean; mcpUrl: string }>('/api/bots/agents'),
+  addAgent: (body: { label: string; command: string; args: string[]; models: string[] }) => post<Agent>('/api/bots/agents', body),
+  removeAgent: (id: string) => call<{ ok: boolean }>(`/api/bots/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  linkClaude: () => post<{ ok: boolean }>('/api/bots/agents/claude-code/link'),
+  communityConnectors: (q: string, cursor = '') => call<{ servers: Community[]; next: string }>(`/api/bots/connectors/community?q=${encodeURIComponent(q)}&cursor=${encodeURIComponent(cursor)}`),
+  skills: () => call<Skills>('/api/bots/skills'),
+  addSkill: (body: Record<string, unknown>) => post<Skills>('/api/bots/skills', body),
+  skill: (name: string) => call<{ name: string; description: string; body: string }>(`/api/bots/skills/${encodeURIComponent(name)}`),
+  updateSkill: (name: string, patch: Record<string, unknown>) => call<Skills>(`/api/bots/skills/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  removeSkill: (name: string) => call<Skills>(`/api/bots/skills/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+  findSkills: (url: string) => post<{ source: string; ref: string; skills: FoundSkill[] }>('/api/bots/skills/github', { url }),
+  installSkills: (url: string, names: string[]) => post<Skills & { added: string[] }>('/api/bots/skills/github/install', { url, names }),
   testConnector: (name: string) => post<{ tools: { name: string; description: string }[]; error: string }>(`/api/bots/connectors/${encodeURIComponent(name)}/test`),
   health: () => call<{ ok: boolean; version: string }>('/api/health'),
   rules: (id: string) => call<{ rules: string[] }>(`/api/bots/${id}/rules`),
@@ -144,3 +158,12 @@ export type Preset = {
   key: string; name: string; title: string; blurb: string; transport: 'stdio' | 'http'; docs: string; token?: string; folder?: string; auth?: '' | 'oauth' | 'gh';
   secrets?: { key: string; label: string }[]; added: boolean; available: boolean; needsName: string; needsUrl: string;
 };
+export type Skill = { name: string; description: string; source: string; bots: 'all' | string[]; enabled: boolean; chars: number };
+export type Starter = { name: string; category: string; description: string; installed: boolean };
+export type Skills = { skills: Skill[]; starters: Starter[]; community: { repo: string; title: string; blurb: string }[] };
+export type FoundSkill = { name: string; description: string; path: string; ok: boolean; installed: boolean; reason: string };
+export type Community = {
+  id: string; name: string; title: string; description: string; website: string; transport: 'stdio' | 'http'; url?: string; command?: string; args?: string[];
+  where: string; added: boolean; needs?: string; missing?: string;
+};
+export type Agent = { id: string; label: string; installed: boolean; hint: string; logo: string; custom: boolean; command: string; configured?: boolean };

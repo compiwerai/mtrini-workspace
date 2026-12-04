@@ -4,7 +4,9 @@ import { MASCOT_NAMES, SHAPES, shapeKey } from './mascots';
 import { Avatar, Dialog, Icon, Menu, Rich } from './parts';
 import { CardCanvas, cardData, ShareCard, ShareRecipe } from './Share';
 import { BotConnectors } from './Connectors';
+import { BotSkills } from './Skills';
 import { EFFORTS, usePrefs } from './prefs';
+import { ModelSwitch } from './Agents';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const STARTERS = ['What can you do for me?', 'Search the web for today\'s AI news and give me 5 links', 'Remember that I prefer short answers'];
@@ -56,9 +58,9 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings
         ]} />
       </header>
       <div className="pane chatwrap">
-        <Chat bot={bot} subscribe={subscribe} notify={notify} items={items} onInbox={onInbox}
+        <Chat bot={bot} subscribe={subscribe} notify={notify} items={items} onInbox={onInbox} onChanged={onChanged}
           firstRun={firstRun?.bot === bot.id ? firstRun : null} onFirstRun={onFirstRun} />
-        {details ? <Details bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={() => setEditing(true)} onClose={toggleDetails} onConnectors={() => onSettings?.('connectors')} /> : null}
+        {details ? <Details bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={() => setEditing(true)} onClose={toggleDetails} onConnectors={() => onSettings?.('connectors')} onSkills={() => onSettings?.('skills')} /> : null}
       </div>
       {editing ? <EditBot bot={bot} notify={notify} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} /> : null}
       {recipe ? <ShareRecipe bot={bot} notify={notify} onClose={() => setRecipe(false)} /> : null}
@@ -85,8 +87,8 @@ const day = (ts: number) => {
   return d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 };
 
-function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: {
-  bot: Bot; subscribe: Subscribe; notify: Notify; items: InboxItem[]; onInbox: () => void; firstRun?: FirstRun | null; onFirstRun?: (f: FirstRun) => void;
+function Chat({ bot, subscribe, notify, items, onInbox, onChanged, firstRun, onFirstRun }: {
+  bot: Bot; subscribe: Subscribe; notify: Notify; items: InboxItem[]; onInbox: () => void; onChanged: () => void; firstRun?: FirstRun | null; onFirstRun?: (f: FirstRun) => void;
 }) {
   const [msgs, setMsgs] = useState<Message[]>([]);
   const [sharing, setSharing] = useState<Message | null>(null);
@@ -215,6 +217,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
               const enterSends = localStorage.getItem('bots.enterSends') !== 'false';
               if (e.key === 'Enter' && (enterSends ? !e.shiftKey && !e.ctrlKey : e.ctrlKey || e.metaKey)) { e.preventDefault(); send(text); }
             }} />
+          <ModelSwitch bot={bot} notify={notify} onChanged={onChanged} disabled={working} />
           {working
             ? <button className="btn iconbtn" aria-label="Stop" title="Stop" onClick={() => api.stop(bot.id).catch((e) => notify(e.message, true))}><Icon name="stop" /></button>
             : <button className={`btn primary iconbtn send ${launch ? 'launch' : ''}`} aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="up" /></button>}
@@ -225,8 +228,8 @@ function Chat({ bot, subscribe, notify, items, onInbox, firstRun, onFirstRun }: 
 }
 
 // Beside the chat: Details (who it is, its routines and memory) and Library (what it wrote).
-function Details({ bot, subscribe, notify, onChanged, onEdit, onClose, onConnectors }: {
-  bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onClose: () => void; onConnectors: () => void;
+function Details({ bot, subscribe, notify, onChanged, onEdit, onClose, onConnectors, onSkills }: {
+  bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onClose: () => void; onConnectors: () => void; onSkills: () => void;
 }) {
   const [tab, setTab] = useState<'details' | 'library'>('details');
   return (
@@ -239,13 +242,13 @@ function Details({ bot, subscribe, notify, onChanged, onEdit, onClose, onConnect
         <button className="btn ghost iconbtn" aria-label="Close details" onClick={onClose}><Icon name="x" /></button>
       </div>
       {tab === 'details'
-        ? <About bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={onEdit} onConnectors={onConnectors} />
+        ? <About bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={onEdit} onConnectors={onConnectors} onSkills={onSkills} />
         : <Library bot={bot} />}
     </aside>
   );
 }
 
-function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors }: { bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onConnectors: () => void }) {
+function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors, onSkills }: { bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onConnectors: () => void; onSkills: () => void }) {
   const [routinesList, setRoutines] = useState<Routine[]>([]);
   const [open, setOpen] = useState<Routine | null>(null);
   const [edit, setEdit] = useState<Partial<Routine> | null>(null);
@@ -283,6 +286,8 @@ function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors }: { bo
           </ul>
         )}
       </section>
+
+      <BotSkills bot={bot} notify={notify} onManage={onSkills} />
 
       <BotConnectors bot={bot} notify={notify} onManage={onConnectors} />
 

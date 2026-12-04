@@ -6,10 +6,12 @@ import { Home, matches } from './Home';
 import { ImportRecipe, ShareCard } from './Share';
 import { shapeKey } from './mascots';
 import { ConnectorsPane } from './Connectors';
+import { AgentsPane, LogosynthRow } from './Agents';
+import { SkillsPane } from './Skills';
 import { chime, DEFAULTS, EFFORTS, loadPrefs, PrefsContext, type Prefs } from './prefs';
 
 type View = { kind: 'home' } | { kind: 'inbox' } | { kind: 'bot'; id: string };
-type Pane = 'general' | 'chat' | 'notifications' | 'sidebar' | 'bots' | 'connectors' | 'always' | 'telegram' | 'keyboard' | 'about';
+type Pane = 'general' | 'chat' | 'notifications' | 'sidebar' | 'bots' | 'agents' | 'skills' | 'connectors' | 'always' | 'telegram' | 'keyboard' | 'about';
 const waiting = (i: InboxItem) => i.kind === 'approval' && i.state === 'pending';
 const CREW: [string, string, string][] = [['Atlas', '#4f8df7', 'dune'], ['Scout', '#f0892b', 'arch'], ['Sentinel', '#14b8a6', 'moon'],
   ['Quill', '#8b5cf6', 'leaf'], ['Bazaar', '#e5484d', 'diamond'], ['Sage', '#f5a524', 'shield'], ['Herald', '#ec4899', 'bell'], ['Patch', '#8d5a3c', 'zellige']];
@@ -43,6 +45,7 @@ export default function BotsApp() {
   const subs = useRef(new Set<(ev: BotEvent) => void>());
   const subscribe = useCallback((fn: (ev: BotEvent) => void) => { subs.current.add(fn); return () => { subs.current.delete(fn); }; }, []);
   const [creating, setCreating] = useState(false);
+  const [newWith, setNewWith] = useState<{ provider: string; model: string } | null>(null);
   const [importing, setImporting] = useState(false);
   const [firstRun, setFirstRun] = useState<FirstRun | null>(null);
   const firstBot = useRef('');
@@ -257,8 +260,8 @@ export default function BotsApp() {
       ) : null}
       {renaming ? <Rename bot={renaming} onClose={() => setRenaming(null)} onDone={() => { setRenaming(null); loadBots(); }} /> : null}
       {deleting ? <DeleteBot bot={deleting} onClose={() => setDeleting(null)} onDelete={() => removeBot(deleting)} /> : null}
-      {creating ? <NewBot model={defaultModel} effort={prefs.defaultEffort} onClose={() => setCreating(false)} onImport={() => { setCreating(false); setImporting(true); }}
-        onCreated={(b) => { setCreating(false); loadBots().then(() => open(b.id)); }} /> : null}
+      {creating ? <NewBot model={newWith || defaultModel} effort={prefs.defaultEffort} onClose={() => { setCreating(false); setNewWith(null); }} onImport={() => { setCreating(false); setImporting(true); }}
+        onCreated={(b) => { setCreating(false); setNewWith(null); loadBots().then(() => open(b.id)); }} /> : null}
       {importing ? <ImportRecipe onClose={() => setImporting(false)}
         onImported={(b) => { setImporting(false); notify(`${b.name} is ready. Its routines are off until you switch them on.`); loadBots().then(() => open(b.id)); }} /> : null}
       {settings ? (
@@ -307,6 +310,8 @@ export default function BotsApp() {
             )
             : settings === 'bots' ? (
               <>
+                <h3>Main provider</h3>
+                <LogosynthRow notify={notify} />
                 <h3>New bots</h3>
                 <p className="hint">The model a new bot starts on. Each bot can change it later in Edit bot.</p>
                 <ModelPicker provider={defaultModel.provider} model={defaultModel.model} onChange={(provider, model) => setDefaultModel({ provider, model })} />
@@ -317,6 +322,8 @@ export default function BotsApp() {
                   <small>Sending, buying, deleting, running a program or using a connector waits for your yes, in the chat and in the inbox. "Always allow" saves a rule for that bot; take it back in the bot's details.</small></div></div>
               </>
             )
+            : settings === 'agents' ? <AgentsPane notify={notify} onNewBot={(provider) => { setSettings(null); setNewWith({ provider, model: 'default' }); setCreating(true); }} />
+            : settings === 'skills' ? <SkillsPane bots={bots} notify={notify} />
             : settings === 'connectors' ? <ConnectorsPane bots={bots} notify={notify} onTelegram={() => setSettings('telegram')} telegramOn={!!telegram?.paired} />
             : settings === 'always' ? <BackgroundPane status={background} onChange={setBackground} notify={notify} onDone={() => setSettings(null)} />
             : settings === 'keyboard' ? (
@@ -415,7 +422,9 @@ const PANES: [Pane, string, string, string][] = [
   ['notifications', 'Notifications', 'bell', 'notify sound chime mute title count approvals reports replies'],
   ['sidebar', 'Sidebar', 'panel', 'news time order sort pinned hidden delete confirm'],
   ['bots', 'Bots', 'home', 'model default effort approvals rules always allow'],
-  ['connectors', 'Connectors', 'apps', 'mcp plugins github notion brave search fetch folder server tools'],
+  ['agents', 'Agents', 'agent', 'claude code codex gemini opencode hermes aider goose agent cli mcp models providers'],
+  ['skills', 'Skills', 'skill', 'skills instructions skill.md starter community github research brief write slash'],
+  ['connectors', 'Connectors', 'apps', 'mcp plugins github notion brave search fetch folder server tools community registry'],
   ['always', 'Always on', 'clock', 'background keep running start sign in quit'],
   ['telegram', 'Telegram', 'phone', 'phone message pair botfather'],
   ['keyboard', 'Keyboard', 'keyboard', 'keys shortcuts ctrl'],

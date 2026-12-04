@@ -11,10 +11,12 @@ from pydantic import BaseModel
 
 from .. import bots, memory
 from .. import browser as br
-from . import background, connectors, firstrun, routines, runner, share, telegram
+from . import agents, background, connectors, firstrun, logosynth, routines, runner, share, skills, telegram
 
 router = APIRouter(prefix="/api/bots")
 connectors.register()  # bots get their connectors through the MCP client
+agents.register()  # Hermes and your own agents, as brains for bots
+logosynth.register()  # Compiwer AI's free API, as a main provider
 
 
 def _fail(e: Exception) -> HTTPException:
@@ -311,6 +313,132 @@ def connectors_import(body: dict):
         return connectors.import_json(str(body.get("text") or ""), body.get("bots"))
     except bots.BotError as e:
         raise _fail(e) from None
+
+
+@router.get("/connectors/community")
+def connectors_community(q: str = "", cursor: str = ""):
+    try:
+        return connectors.community(q, cursor)
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+# ---- skills: instructions a bot follows for one kind of job ----
+@router.get("/skills")
+def skills_list():
+    return skills.listing()
+
+
+@router.post("/skills")
+def skills_add(body: dict):
+    try:
+        return skills.add(body)
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.post("/skills/github")
+def skills_github(body: dict):
+    try:
+        return skills.public(skills.find(str(body.get("url") or "")))
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.post("/skills/github/install")
+def skills_github_install(body: dict):
+    try:
+        return skills.install(str(body.get("url") or ""), [str(n) for n in body.get("names") or []], body.get("bots"))
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.get("/skills/{name}")
+def skills_read(name: str):
+    try:
+        return skills.read(name)
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.patch("/skills/{name}")
+def skills_update(name: str, body: dict):
+    try:
+        return skills.update(name, body)
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.delete("/skills/{name}")
+def skills_remove(name: str):
+    try:
+        return skills.remove(name)
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+# ---- Logosynth: a free key in one click ----
+@router.get("/logosynth")
+def logosynth_status():
+    return logosynth.status()
+
+
+@router.post("/logosynth/key")
+def logosynth_key(body: dict | None = None):
+    try:
+        given = str((body or {}).get("key") or "")
+        return logosynth.save_key(given) if given else logosynth.get_free_key()
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+# ---- agents: the ones on this computer, and Mtrini Bots as an MCP server for them ----
+@router.get("/agents")
+def agents_list(request: Request):
+    return {**agents.listing(), "mcpUrl": str(request.base_url).rstrip("/") + "/api/bots/mcp"}
+
+
+@router.post("/agents")
+def agents_add(body: dict):
+    try:
+        return agents.add(body)
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.delete("/agents/{aid}")
+def agents_remove(aid: str):
+    agents.remove(aid)
+    return {"ok": True}
+
+
+@router.post("/agents/claude-code/link")
+def agents_link_claude(request: Request):
+    try:
+        return agents.link_claude(str(request.base_url).rstrip("/") + "/api/bots/mcp")
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.post("/mcp")
+async def mcp_endpoint(request: Request):
+    """Mtrini Bots as an MCP server (streamable HTTP, JSON responses): list_bots and ask_bot."""
+    from fastapi.responses import JSONResponse, Response
+    try:
+        msg = await request.json()
+    except ValueError:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
+    if isinstance(msg, list):
+        out = [r for r in [await agents.mcp_rpc(m) for m in msg if isinstance(m, dict)] if r]
+        return JSONResponse(out) if out else Response(status_code=202)
+    r = await agents.mcp_rpc(msg if isinstance(msg, dict) else {})
+    return JSONResponse(r) if r else Response(status_code=202)
+
+
+@router.get("/mcp")
+def mcp_get():
+    from fastapi.responses import Response
+    return Response(status_code=405, headers={"Allow": "POST"})
 
 
 @router.get("/connectors/callback", response_class=HTMLResponse)
