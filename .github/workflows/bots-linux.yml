@@ -1,6 +1,6 @@
 name: bots-linux
 # Builds Mtrini Bots for Linux (.tar.gz, .deb, AppImage) on GitHub's machines.
-# Runs on Bots release tags (bots-v0.2.0) and on demand; on a tag it attaches the files to that release.
+# Runs on Bots release tags (bots-v0.3.0) and on demand; on a tag it attaches the files to that release.
 # Mtrini Workspace has its own workflow (linux.yml, tags v*).
 on:
   push:

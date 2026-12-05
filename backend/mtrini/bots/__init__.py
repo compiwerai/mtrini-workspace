@@ -24,7 +24,7 @@ from typing import Any
 
 from ..config import user_dir
 
-__version__ = "0.2.0"  # Mtrini Bots is its own app, with its own version
+__version__ = "0.3.0"  # Mtrini Bots is its own app, with its own version
 
 COLORS = ["#4f8df7", "#f0892b", "#14b8a6", "#e5484d", "#ec4899", "#8b5cf6", "#f5a524", "#8d5a3c"]
 EFFORTS = ["low", "off", "high", "xhigh", "max"]  # "off" is the normal amount
