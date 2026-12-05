@@ -24,6 +24,7 @@ from . import (
     share,
     skills,
     telegram,
+    terminal,
 )
 
 router = APIRouter(prefix="/api/bots")
@@ -31,6 +32,7 @@ connectors.register()  # bots get their connectors through the MCP client
 crew.register()  # and each other, as the "crew" connector
 agents.register()  # Hermes and your own agents, as brains for bots
 logosynth.register()  # Compiwer AI's free API, as a main provider
+terminal.register()  # each bot's command setting: ask, in its own folder, or everything
 
 
 def _fail(e: Exception) -> HTTPException:
@@ -38,8 +40,11 @@ def _fail(e: Exception) -> HTTPException:
 
 
 def _view(bot: bots.Bot) -> dict[str, Any]:
+    from ..providers import agent_cli
+
     items = bots.inbox(bot.id)
     return {**bot.public(), "state": runner.state(bot.id), "busy": runner.busy(bot.id),
+            "agentCli": bot.provider in agent_cli.CLIS,  # runs its own agent: Mtrini's approvals do not apply
             "folder": str(bots.files_dir(bot.id)), "routines": len(routines.load(bot.id)),
             "unread": sum(1 for it in items if not it.get("read")),
             "waiting": sum(1 for it in items if it.get("kind") == "approval" and it.get("state") == "pending")}
@@ -68,6 +73,7 @@ class BotPatch(BaseModel):
     mascot: str | None = None
     paused: bool | None = None
     crew: bool | None = None  # may ask the other bots for help
+    commands: str | None = None  # ask | folder | all
 
 
 @router.get("")
@@ -778,6 +784,48 @@ def image(bid: str, path: str):
     return FileResponse(str(p), media_type=IMAGE_EXT[p.suffix.lower()], headers={"Cache-Control": "private, max-age=3600"})
 
 
+# ---- the Terminal tab: what the bot ran, and commands you run in its folder ----
+@router.get("/{bid}/terminal")
+def terminal_get(bid: str):
+    _bot(bid)
+    return {"entries": terminal.history(bid), "running": terminal.running(bid), "folder": str(bots.files_dir(bid))}
+
+
+class CommandBody(BaseModel):
+    command: str
+
+
+@router.post("/{bid}/terminal")
+async def terminal_run(bid: str, body: CommandBody):
+    _bot(bid)
+    if terminal.running(bid):
+        raise HTTPException(409, "A command is still running here. Stop it first.")
+    if not body.command.strip():
+        raise HTTPException(400, "Type a command first.")
+
+    async def go() -> None:
+        try:
+            await terminal.run(bid, body.command[:4000], runner.publish)
+        except bots.BotError as e:
+            runner.publish({"type": "terminal", "bot": bid, "error": str(e)})
+
+    asyncio.get_running_loop().create_task(go())
+    return {"ok": True}
+
+
+@router.post("/{bid}/terminal/stop")
+async def terminal_stop(bid: str):
+    _bot(bid)
+    return {"stopped": await terminal.stop(bid)}
+
+
+@router.delete("/{bid}/terminal")
+def terminal_clear(bid: str):
+    _bot(bid)
+    terminal.clear(bid)
+    return {"entries": []}
+
+
 @router.get("/{bid}/browser")
 def browser_status(bid: str):
     _bot(bid)
@@ -803,6 +851,44 @@ async def browser_hide(bid: str):
     except Exception:  # noqa: BLE001
         pass
     return br.status(bots.files_dir(bid))
+
+
+@router.get("/{bid}/browser/frame")
+async def browser_frame(bid: str):
+    """What the bot's browser shows now, for the live view in the app."""
+    _bot(bid)
+    b = br.for_root(bots.files_dir(bid))
+    if not b.running() or b.ws is None:
+        return {"open": False}
+    try:
+        return {"open": True, **await b.frame()}
+    except br.BrowserError:
+        return {"open": False}
+
+
+class BrowserInput(BaseModel):
+    type: str
+    x: float = 0
+    y: float = 0
+    dy: float = 0
+    text: str = ""
+    key: str = ""
+    url: str = ""
+    shift: bool = False
+    ctrl: bool = False
+    alt: bool = False
+    meta: bool = False
+
+
+@router.post("/{bid}/browser/input")
+async def browser_input(bid: str, body: BrowserInput):
+    """The user's own click, typing or address in the live view."""
+    _bot(bid)
+    try:
+        await br.for_root(bots.files_dir(bid)).user_input(body.model_dump())
+    except br.BrowserError as e:
+        raise _fail(e) from None
+    return {"ok": True}
 
 
 @router.get("/{bid}/recipe")

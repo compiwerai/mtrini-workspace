@@ -10,6 +10,7 @@ import { BotConnectors } from './Connectors';
 import { BotSkills } from './Skills';
 import { EFFORTS, usePrefs } from './prefs';
 import { ModelSwitch } from './Agents';
+import { LiveBrowser, Terminal } from './Tools';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const STARTERS = ['What can you do for me?', 'Search the web for today\'s AI news and give me 5 links', 'Remember that I prefer short answers'];
@@ -31,13 +32,11 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings
   const [recipe, setRecipe] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [past, setPast] = useState(false);
+  const [tab, setTab] = useState<Tab>('details');
   const toggleDetails = () => setDetails((d) => { localStorage.setItem(DETAILS, d ? 'closed' : 'open'); return !d; });
+  const openTab = (t: Tab) => { setTab(t); setDetails(true); localStorage.setItem(DETAILS, 'open'); };
   const busy = bot.state.status === 'working' || bot.state.status === 'queued';
 
-  const showBrowser = async () => {
-    try { await api.showBrowser(bot.id); notify(`${bot.name}'s browser is open. Sign in there if a site needs it, then close the window.`); }
-    catch (e: any) { notify(e.message, true); }
-  };
   const togglePause = async () => { try { await api.update(bot.id, { paused: !bot.paused }); onChanged(); } catch (e: any) { notify(e.message, true); } };
   const fresh = async () => { try { await api.newConversation(bot.id); notify(`${bot.name} starts a new conversation. The last one is in Past chats.`); onChanged(); } catch (e: any) { notify(e.message, true); } };
   const remove = async () => { try { await api.remove(bot.id); onDeleted(); } catch (e: any) { notify(e.message, true); } };
@@ -51,7 +50,8 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings
           <span className={`status ${busy ? 'working' : bot.state.status === 'waiting' ? 'waiting' : ''}`}>{doing(bot)}</span>
         </button>
         <span className="grow" />
-        {hasBrowser ? <button className="btn ghost iconbtn" onClick={showBrowser} aria-label="Show browser" title="Open this bot's own browser, to sign in to a site"><Icon name="globe" /></button> : null}
+        <button className={`btn ghost iconbtn ${details && tab === 'browser' ? 'pressed' : ''}`} onClick={() => openTab('browser')} aria-label="Browser" title={`${bot.name}'s browser`}><Icon name="globe" /></button>
+        <button className={`btn ghost iconbtn ${details && tab === 'terminal' ? 'pressed' : ''}`} onClick={() => openTab('terminal')} aria-label="Terminal" title={`${bot.name}'s terminal`}><Icon name="terminal" /></button>
         <button className={`btn ghost iconbtn ${details ? 'pressed' : ''}`} onClick={toggleDetails} aria-label="Details" aria-pressed={details} title="Details"><Icon name="panel" /></button>
         <Menu label={`More for ${bot.name}`} items={[
           { label: 'Edit bot', icon: 'edit', onClick: () => setEditing(true) },
@@ -65,7 +65,7 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings
       <div className="pane chatwrap">
         <Chat bot={bot} subscribe={subscribe} notify={notify} items={items} onInbox={onInbox} onChanged={onChanged}
           firstRun={firstRun?.bot === bot.id ? firstRun : null} onFirstRun={onFirstRun} />
-        {details ? <Details bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={() => setEditing(true)} onClose={toggleDetails} onConnectors={() => onSettings?.('connectors')} onSkills={() => onSettings?.('skills')} /> : null}
+        {details ? <Details bot={bot} tab={tab} onTab={setTab} hasBrowser={hasBrowser} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={() => setEditing(true)} onClose={toggleDetails} onConnectors={() => onSettings?.('connectors')} onSkills={() => onSettings?.('skills')} /> : null}
       </div>
       {editing ? <EditBot bot={bot} notify={notify} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} /> : null}
       {recipe ? <ShareRecipe bot={bot} notify={notify} onClose={() => setRecipe(false)} /> : null}
@@ -374,23 +374,27 @@ function Chat({ bot, subscribe, notify, items, onInbox, onChanged, firstRun, onF
   );
 }
 
-// Beside the chat: Details (who it is, its routines and memory) and Library (what it wrote).
-function Details({ bot, subscribe, notify, onChanged, onEdit, onClose, onConnectors, onSkills }: {
-  bot: Bot; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onClose: () => void; onConnectors: () => void; onSkills: () => void;
+// Beside the chat: Details (who it is, its routines and memory), Library (what it wrote),
+// Browser (its own browser, live) and Terminal (the commands it ran).
+type Tab = 'details' | 'library' | 'browser' | 'terminal';
+const TABS: [Tab, string][] = [['details', 'Details'], ['library', 'Library'], ['browser', 'Browser'], ['terminal', 'Terminal']];
+function Details({ bot, tab, onTab, hasBrowser, subscribe, notify, onChanged, onEdit, onClose, onConnectors, onSkills }: {
+  bot: Bot; tab: Tab; onTab: (t: Tab) => void; hasBrowser: boolean; subscribe: Subscribe; notify: Notify; onChanged: () => void; onEdit: () => void; onClose: () => void; onConnectors: () => void; onSkills: () => void;
 }) {
-  const [tab, setTab] = useState<'details' | 'library'>('details');
+  const setTab = onTab;
   return (
-    <aside className="details" aria-label={`About ${bot.name}`}>
+    <aside className={`details ${tab === 'browser' || tab === 'terminal' ? 'wide' : ''}`} aria-label={`About ${bot.name}`}>
       <div className="dtabs" role="tablist">
-        {(['details', 'library'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'details' ? 'Details' : 'Library'}</button>
+        {TABS.map(([t, label]) => (
+          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{label}</button>
         ))}
         <span className="grow" />
         <button className="btn ghost iconbtn" aria-label="Close details" onClick={onClose}><Icon name="x" /></button>
       </div>
-      {tab === 'details'
-        ? <About bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={onEdit} onConnectors={onConnectors} onSkills={onSkills} />
-        : <Library bot={bot} />}
+      {tab === 'details' ? <About bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} onEdit={onEdit} onConnectors={onConnectors} onSkills={onSkills} />
+        : tab === 'library' ? <Library bot={bot} />
+          : tab === 'browser' ? <LiveBrowser bot={bot} available={hasBrowser} notify={notify} />
+            : <Terminal bot={bot} subscribe={subscribe} notify={notify} onChanged={onChanged} />}
     </aside>
   );
 }

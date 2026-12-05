@@ -4,9 +4,20 @@ const BASE = (import.meta as any).env?.VITE_API || '';
 export type BotState = { status: 'idle' | 'queued' | 'working' | 'waiting'; label: string; since: number };
 export type Bot = {
   id: string; name: string; role: string; instructions: string; provider: string; model: string; effort: string;
-  color: string; mascot: string; created: number; paused: boolean; session: number; crew?: boolean; state: BotState; busy: boolean; folder: string;
+  color: string; mascot: string; created: number; paused: boolean; session: number; crew?: boolean;
+  commands?: Commands; agentCli?: boolean; state: BotState; busy: boolean; folder: string;
   routines: number; unread: number; waiting: number;
 };
+export type Commands = 'ask' | 'folder' | 'all';
+export type TermEntry = { id: string; who: 'bot' | 'you'; command: string; output: string; exit: number | null; at: number; running?: boolean };
+export type Frame = {
+  open: boolean; image?: string; url?: string; title?: string; back?: boolean; forward?: boolean;
+  last?: { what?: 'open' | 'click' | 'type'; label?: string; box?: { x: number; y: number; w: number; h: number } | null };
+};
+export type BrowserInput =
+  | { type: 'click'; x: number; y: number } | { type: 'scroll'; x: number; y: number; dy: number }
+  | { type: 'text'; text: string } | { type: 'key'; key: string; shift?: boolean; ctrl?: boolean; alt?: boolean; meta?: boolean }
+  | { type: 'navigate'; url: string } | { type: 'back' } | { type: 'forward' } | { type: 'reload' };
 export type Step = { tool: string; label: string; ok: boolean | null };
 export type Message = {
   id: string; role: 'user' | 'assistant'; content: string; ts: number; source?: string; steps?: Step[];
@@ -41,7 +52,8 @@ export type BotEvent =
   | { type: 'message'; bot: string; message: Message }
   | { type: 'live'; bot: string; text: string }
   | { type: 'step'; bot: string; step: Step }
-  | { type: 'inbox'; item: InboxItem; botName: string };
+  | { type: 'inbox'; item: InboxItem; botName: string }
+  | { type: 'terminal'; bot: string; entry?: TermEntry; id?: string; chunk?: string; error?: string };
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, { ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) } });
@@ -83,6 +95,12 @@ export const api = {
   file: (id: string, path: string) => call<{ path: string; text: string; binary?: boolean }>(`/api/bots/${id}/file?path=${encodeURIComponent(path)}`),
   showBrowser: (id: string) => post<{ running: boolean; visible: boolean }>(`/api/bots/${id}/browser/show`),
   hideBrowser: (id: string) => post<{ running: boolean; visible: boolean }>(`/api/bots/${id}/browser/hide`),
+  frame: (id: string) => call<Frame>(`/api/bots/${id}/browser/frame`),
+  browserInput: (id: string, ev: BrowserInput) => post<{ ok: boolean }>(`/api/bots/${id}/browser/input`, ev),
+  terminal: (id: string) => call<{ entries: TermEntry[]; running: string; folder: string }>(`/api/bots/${id}/terminal`),
+  runCommand: (id: string, command: string) => post<{ ok: boolean }>(`/api/bots/${id}/terminal`, { command }),
+  stopCommand: (id: string) => post<{ stopped: boolean }>(`/api/bots/${id}/terminal/stop`),
+  clearTerminal: (id: string) => call<{ entries: TermEntry[] }>(`/api/bots/${id}/terminal`, { method: 'DELETE' }),
   inbox: () => call<{ items: InboxItem[]; unread: number }>('/api/bots/inbox'),
   markRead: (bot: string, id: string, read = true) => post<InboxItem>(`/api/bots/inbox/${bot}/${id}/read`, { read }),
   readAll: () => post<{ unread: number }>('/api/bots/inbox/read-all'),

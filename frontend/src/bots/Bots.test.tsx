@@ -53,6 +53,12 @@ function mockApi() {
     if (url === '/api/bots/scout/chats/7' && method === 'GET') return ok({ messages: [
       { id: 'p1', role: 'user', content: 'Find flights to Lisbon', ts: 1 }, { id: 'p2', role: 'assistant', content: 'TAP has one at 9:40', ts: 2 }] });
     if (url === '/api/bots/scout/chats/7/open') return ok(bot({ session: 7 }));
+    if (url === '/api/bots/scout/terminal' && method === 'GET') return ok({ running: '', folder: 'C:/bots/scout/files', entries: [
+      { id: 't1', who: 'bot', command: 'python report.py', output: 'Saved report.md', exit: 0, at: 1 }] });
+    if (url === '/api/bots/scout/terminal' && method === 'POST') return ok({ ok: true });
+    if (url === '/api/bots/scout/browser/frame') return ok({ open: true, image: 'data:image/jpeg;base64,AAAA', url: 'https://example.com/', title: 'Example', back: false, forward: false, last: {} });
+    if (url === '/api/bots/scout/browser/input') return ok({ ok: true });
+    if (url === '/api/bots/scout' && method === 'PATCH') return ok(bot(body));
     if (url === '/api/bots/folders') return ok({ folders: [{ name: 'Downloads', path: 'C:/Users/you/Downloads' }] });
     if (url.endsWith('/routines') && method === 'POST') return ok({ ...body, id: 'r2', when: 'When a file lands in Downloads', nextRun: 0 });
     if (url.endsWith('/routines')) return ok({ routines: [{ id: 'r1', title: 'What\'s new', prompt: 'x', kind: 'daily', time: '09:00', enabled: true, when: 'Every day at 09:00', nextRun: Date.now() / 1000 + 7200 }] });
@@ -273,6 +279,37 @@ describe('Mtrini Bots', () => {
       { kind: 'folder', folder: 'C:/Users/you/Downloads', pattern: '*.pdf', title: 'Invoices' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Scout can ask other bots' }));
     await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout' && c.method === 'PATCH')?.body).toEqual({ crew: false }));
+  });
+
+  it('shows the commands a bot ran, runs yours in its folder, and sets what it may run without asking', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Terminal' }));
+    expect(await screen.findByText('python report.py')).toBeTruthy();
+    expect(screen.getByText('Saved report.md')).toBeTruthy();
+    expect(screen.getByText('Scout asks before every command.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'dir' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout/terminal' && c.method === 'POST')?.body).toEqual({ command: 'dir' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'In its folder' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout' && c.method === 'PATCH')?.body).toEqual({ commands: 'folder' }));
+  });
+
+  it('shows the bot browser live and passes on your clicks and addresses', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Browser' }));
+    const page = await screen.findByAltText('Example');
+    await waitFor(() => expect((screen.getByLabelText('Address') as HTMLInputElement).value).toBe('https://example.com/'));
+    fireEvent.click(page, { clientX: 10, clientY: 10 });
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout/browser/input')?.body.type).toBe('click'));
+    fireEvent.focus(screen.getByLabelText('Address'));
+    fireEvent.change(screen.getByLabelText('Address'), { target: { value: 'cheap flights' } });
+    fireEvent.submit(screen.getByLabelText('Address').closest('form')!);
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/bots/scout/browser/input' && c.body?.type === 'navigate' && c.body.url === 'cheap flights')).toBe(true));
+    expect(screen.getByText(/Scout never types passwords/)).toBeTruthy();
   });
 
   it('renders bot text safely', () => {

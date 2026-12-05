@@ -158,13 +158,20 @@ _DESCRIBE_JS = r"""
 """
 
 _CLICK_JS = r"""
-((i) => { const el = window.__mtrini[i]; el.scrollIntoView({block: 'center'}); el.click(); return true; })
+((i) => {
+  const el = window.__mtrini[i]; el.scrollIntoView({block: 'center'});
+  const r = el.getBoundingClientRect(), W = innerWidth || 1, H = innerHeight || 1;
+  el.click();
+  return {x: r.left / W, y: r.top / H, w: r.width / W, h: r.height / H};
+})
 """
 
 _TYPE_JS = r"""
 ((i, text, enter) => {
   const el = window.__mtrini[i];
   el.scrollIntoView({block: 'center'});
+  const r = el.getBoundingClientRect(), W = innerWidth || 1, H = innerHeight || 1;
+  const box = {x: r.left / W, y: r.top / H, w: r.width / W, h: r.height / H};
   el.focus();
   if (el.isContentEditable) { el.textContent = text; }
   else {
@@ -180,7 +187,7 @@ _TYPE_JS = r"""
     const form = el.closest('form');
     if (form) { if (form.requestSubmit) form.requestSubmit(); else form.submit(); }
   }
-  return true;
+  return box;
 })
 """
 
@@ -196,6 +203,9 @@ class Browser:
         self.ws: Any = None
         self._id = 0
         self._lock = asyncio.Lock()
+        self._pending: dict[int, asyncio.Future] = {}
+        self._reader_task: asyncio.Task | None = None
+        self.last: dict[str, Any] = {}  # the bot's last move, for the live view: what it did and where
 
     # ---- process ----
     def running(self) -> bool:
@@ -250,9 +260,34 @@ class Browser:
             else:
                 raise BrowserError("The browser has no tab to use.")
         self.ws = await websockets.connect(pages[0]["webSocketDebuggerUrl"], max_size=40_000_000, origin=None)
+        self._pending = {}
+        self._reader_task = asyncio.create_task(self._reader(self.ws, self._pending))
         await self.cdp("Page.enable")
 
+    @staticmethod
+    async def _reader(ws: Any, pending: dict[int, asyncio.Future]) -> None:
+        """Hands each answer to the call waiting for it, so the bot and the live view can both talk to the tab."""
+        try:
+            async for raw in ws:
+                try:
+                    msg = json.loads(raw)
+                except ValueError:
+                    continue
+                fut = pending.pop(msg.get("id"), None) if isinstance(msg, dict) and "id" in msg else None
+                if fut is not None and not fut.done():
+                    fut.set_result(msg)
+        except Exception:  # noqa: BLE001 - the connection closed
+            pass
+        finally:
+            for fut in pending.values():
+                if not fut.done():
+                    fut.set_exception(BrowserError("The browser closed."))
+            pending.clear()
+
     async def stop(self) -> None:
+        if self._reader_task is not None:
+            self._reader_task.cancel()
+            self._reader_task = None
         if self.ws is not None:
             try:
                 await self.ws.close()
@@ -279,20 +314,23 @@ class Browser:
             raise BrowserError("The browser is not running.")
         self._id += 1
         mid = self._id
-        await self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
-        end = time.time() + timeout
-        while True:
-            left = end - time.time()
-            if left <= 0:
-                raise BrowserError(f"The browser did not answer {method} in time.")
+        pending = self._pending
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        pending[mid] = fut
+        try:
             try:
-                msg = json.loads(await asyncio.wait_for(self.ws.recv(), left))
+                await self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+            except Exception:  # noqa: BLE001 - the connection is gone
+                raise BrowserError("The browser closed.") from None
+            try:
+                msg = await asyncio.wait_for(fut, timeout)
             except asyncio.TimeoutError:
                 raise BrowserError(f"The browser did not answer {method} in time.") from None
-            if msg.get("id") == mid:
-                if "error" in msg:
-                    raise BrowserError(str(msg["error"].get("message", "browser error")))
-                return msg.get("result", {})
+        finally:
+            pending.pop(mid, None)
+        if "error" in msg:
+            raise BrowserError(str(msg["error"].get("message", "browser error")))
+        return msg.get("result", {})
 
     async def js(self, expression: str, timeout: float = 30) -> Any:
         res = await self.cdp("Runtime.evaluate", {"expression": expression, "returnByValue": True,
@@ -321,6 +359,7 @@ class Browser:
             url = "https://" + url
         async with self._lock:
             await self.ensure()
+            self.last = {"what": "open", "label": url, "at": time.time()}
             await self.cdp("Page.navigate", {"url": url})
             await self._settle()
             return await self._read()
@@ -349,7 +388,9 @@ class Browser:
             if not approved and looks_risky(el):
                 raise BrowserError(f"[{index}] \"{el.get('text') or el.get('aria')}\" looks like it sends, buys, deletes or "
                                    "confirms something. Use browser_act for that: it asks the user first.")
-            await self.js(f"{_CLICK_JS}({int(index)})")
+            box = await self.js(f"{_CLICK_JS}({int(index)})")
+            self.last = {"what": "click", "label": el.get("text") or el.get("aria") or el.get("title") or "",
+                         "box": box if isinstance(box, dict) else None, "at": time.time()}
             await self._settle(12)
             return await self._read()
 
@@ -366,7 +407,9 @@ class Browser:
             if enter and not approved and not is_search_field(el):
                 raise BrowserError("Pressing Enter here may send a message or a form. Type without enter, then use "
                                    "browser_act on the button: it asks the user first.")
-            await self.js(f"{_TYPE_JS}({int(index)}, {json.dumps(text)}, {'true' if enter else 'false'})")
+            box = await self.js(f"{_TYPE_JS}({int(index)}, {json.dumps(text)}, {'true' if enter else 'false'})")
+            self.last = {"what": "type", "label": el.get("placeholder") or el.get("aria") or el.get("name") or "",
+                         "box": box if isinstance(box, dict) else None, "at": time.time()}
             if enter:
                 await self._settle(12)
             return await self._read()
@@ -400,6 +443,119 @@ class Browser:
             url = await self.current_url() if self.running() and self.ws is not None else ""
             await self.stop()
             await self.start(headless=True, url=url if url.startswith("http") else "about:blank")
+
+    # ---- the live view: the app shows this tab and the user can use it ----
+    async def page_info(self) -> dict[str, Any]:
+        """Where the tab is, from its history (works while a page is still loading)."""
+        h = await self.cdp("Page.getNavigationHistory", timeout=5)
+        entries, i = h.get("entries") or [], int(h.get("currentIndex") or 0)
+        cur = entries[i] if 0 <= i < len(entries) else {}
+        return {"url": cur.get("url", ""), "title": cur.get("title", ""), "back": i > 0,
+                "forward": i < len(entries) - 1}
+
+    async def frame(self, quality: int = 60) -> dict[str, Any]:
+        """A JPEG of what the tab shows now, with where it is and the bot's last move."""
+        if not self.running() or self.ws is None:
+            raise BrowserError("The browser is not open.")
+        shot = await self.cdp("Page.captureScreenshot", {"format": "jpeg", "quality": quality}, timeout=10)
+        info = await self.page_info()
+        last = self.last if self.last and time.time() - float(self.last.get("at") or 0) < 6 else {}
+        return {**info, "image": "data:image/jpeg;base64," + str(shot.get("data", "")), "last": last}
+
+    async def _size(self) -> tuple[float, float]:
+        m = await self.cdp("Page.getLayoutMetrics", timeout=5)
+        v = m.get("cssVisualViewport") or m.get("visualViewport") or {}
+        return float(v.get("clientWidth") or 1200), float(v.get("clientHeight") or 860)
+
+    async def user_input(self, ev: dict[str, Any]) -> None:
+        """What the user did in the live view: a click, typing, a key, scrolling, an address.
+
+        This is the user's own hand, so the bot's rules (no passwords, ask before sending) do not apply here.
+        Points come as fractions of the picture, so any size of view maps onto the page."""
+        kind = str(ev.get("type") or "")
+        if kind == "navigate":
+            url = to_address(str(ev.get("url") or ""))
+            if not self.running() or self.ws is None:
+                async with self._lock:
+                    await self.ensure()
+            await self.cdp("Page.navigate", {"url": url}, timeout=15)
+            return
+        if not self.running() or self.ws is None:
+            raise BrowserError("The browser is not open.")
+        if kind in ("back", "forward"):
+            h = await self.cdp("Page.getNavigationHistory", timeout=5)
+            i = int(h.get("currentIndex") or 0) + (-1 if kind == "back" else 1)
+            entries = h.get("entries") or []
+            if 0 <= i < len(entries):
+                await self.cdp("Page.navigateToHistoryEntry", {"entryId": entries[i]["id"]}, timeout=10)
+            return
+        if kind == "reload":
+            await self.cdp("Page.reload", timeout=10)
+            return
+        if kind == "text":
+            text = str(ev.get("text") or "")[:2000]
+            if text:
+                await self.cdp("Input.insertText", {"text": text}, timeout=5)
+            return
+        if kind == "key":
+            key = str(ev.get("key") or "")
+            if key not in KEYS:
+                raise BrowserError("That key is not passed on.")
+            code, vk, text = KEYS[key]
+            mods = _modifiers(ev)
+            down: dict[str, Any] = {"type": "keyDown" if text else "rawKeyDown", "key": key, "code": code,
+                                    "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk, "modifiers": mods}
+            if text:
+                down["text"] = text
+            await self.cdp("Input.dispatchKeyEvent", down, timeout=5)
+            await self.cdp("Input.dispatchKeyEvent", {"type": "keyUp", "key": key, "code": code,
+                                                      "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk,
+                                                      "modifiers": mods}, timeout=5)
+            return
+        w, h = await self._size()
+        x = max(0.0, min(1.0, float(ev.get("x") or 0))) * w
+        y = max(0.0, min(1.0, float(ev.get("y") or 0))) * h
+        if kind == "scroll":
+            await self.cdp("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0,
+                                                        "deltaY": max(-3000.0, min(3000.0, float(ev.get("dy") or 0)))},
+                           timeout=5)
+            return
+        if kind == "click":
+            await self.cdp("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y}, timeout=5)
+            for t in ("mousePressed", "mouseReleased"):
+                await self.cdp("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left",
+                                                            "clickCount": 1}, timeout=5)
+            return
+        raise BrowserError("Unknown action.")
+
+
+# Keys the live view passes on: name -> (code, Windows key code, text it types)
+KEYS: dict[str, tuple[str, int, str]] = {
+    "Enter": ("Enter", 13, "\r"), "Backspace": ("Backspace", 8, ""), "Tab": ("Tab", 9, ""),
+    "Escape": ("Escape", 27, ""), "Delete": ("Delete", 46, ""), "ArrowLeft": ("ArrowLeft", 37, ""),
+    "ArrowUp": ("ArrowUp", 38, ""), "ArrowRight": ("ArrowRight", 39, ""), "ArrowDown": ("ArrowDown", 40, ""),
+    "Home": ("Home", 36, ""), "End": ("End", 35, ""), "PageUp": ("PageUp", 33, ""), "PageDown": ("PageDown", 34, ""),
+}
+
+
+def _modifiers(ev: dict[str, Any]) -> int:
+    return (1 if ev.get("alt") else 0) | (2 if ev.get("ctrl") else 0) | (4 if ev.get("meta") else 0) | (8 if ev.get("shift") else 0)
+
+
+def to_address(text: str) -> str:
+    """What the user typed in the address bar, as a page: a web address, or else a search."""
+    from urllib.parse import quote_plus
+
+    t = text.strip()
+    if not t:
+        raise BrowserError("Type an address or a search.")
+    if re.match(r"^https?://", t, re.I):
+        return t
+    if re.match(r"^[a-z][a-z0-9+.-]*:", t, re.I) and not re.match(r"^[\w.-]+:\d+", t):
+        raise BrowserError("Only http and https pages can be opened.")
+    if " " not in t and re.match(r"^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?(/.*)?$", t):
+        return ("http://" if t.startswith("localhost") else "https://") + t
+    return "https://duckduckgo.com/?q=" + quote_plus(t)
 
 
 _OPEN: dict[str, Browser] = {}

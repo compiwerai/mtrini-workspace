@@ -7,12 +7,17 @@ never auto-allowed by a rule, and a prefix only matches at a word boundary.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ..security import classify_command
 
 _CHAIN = ("&&", "||", ";", "|", "`", "$(", ">", "<", "\n", "&")
+
+# Apps built on the engine can grant more than the saved rules (Mtrini Bots: a bot's command setting).
+# A policy answers True to allow a call without asking; anything else leaves it to the rules below.
+POLICIES: list[Callable[[Path, str, dict[str, Any]], bool | None]] = []
 
 
 def _path(root: Path) -> Path:
@@ -50,6 +55,12 @@ def rule_for(tool: str, args: dict[str, Any]) -> str:
 
 
 def is_allowed(root: Path, tool: str, args: dict[str, Any]) -> bool:
+    for policy in POLICIES:
+        try:
+            if policy(root, tool, args) is True:
+                return True
+        except Exception:  # noqa: BLE001 - a broken policy never grants anything
+            continue
     rules = load_rules(root)
     if tool == "execute_command":
         cmd = str(args.get("command", "")).strip()

@@ -18,17 +18,41 @@ from .api import router
 PORT = 8789
 
 app = FastAPI(title="Mtrini Bots", version=bots.__version__)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], allow_credentials=True)
+# Only this app's own screens may read its answers (a bot's browser picture, its files): not any website.
+app.add_middleware(CORSMiddleware, allow_origin_regex=r"https?://(127\.0\.0\.1|localhost|\[::1\]|[\w.-]+\.localhost)(:\d+)?",
+                   allow_methods=["*"], allow_headers=["*"], allow_credentials=True)
 app.include_router(router)
 # The model picker needs these two; they are the same functions Mtrini Workspace serves.
 app.add_api_route("/api/providers", _workspace.providers, methods=["GET"])
 app.add_api_route("/api/models", _workspace.api_models, methods=["GET"])
 
 
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+
+
+def local_origin(origin: str | None) -> bool:
+    """True when a request comes from this app's own screens (or from no web page at all)."""
+    from urllib.parse import urlparse
+
+    if origin is None:
+        return True  # not a browser page: the desktop window's own fetches, curl, MCP clients
+    try:
+        host = (urlparse(origin).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in LOCAL_HOSTS or host.endswith(".localhost")
+
+
 @app.middleware("http")
 async def _own_address(request, call_next):
+    from fastapi.responses import JSONResponse
+
     from . import crew
 
+    # Bots run commands and drive a browser: a web page open in some other browser must not be able to ask
+    # this app to do that. Anything that changes something has to come from the app's own screens.
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not local_origin(request.headers.get("origin")):
+        return JSONResponse({"detail": "Requests from other websites are not allowed."}, status_code=403)
     crew.remember(str(request.base_url))  # bots reach each other at the address this app really listens on
     return await call_next(request)
 

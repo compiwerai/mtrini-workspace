@@ -119,6 +119,9 @@ class BotError(Exception):
     pass
 
 
+COMMANDS = ("ask", "folder", "all")  # how freely a bot runs commands
+
+
 @dataclass
 class Bot:
     id: str
@@ -134,6 +137,7 @@ class Bot:
     paused: bool = False
     session: int = 1  # bumped by "New conversation": the model starts fresh, the memory stays
     crew: bool = True  # may ask the user's other bots for help (crew.py)
+    commands: str = "ask"  # running commands: ask | folder (in its own folder) | all (terminal.py)
 
     def public(self) -> dict[str, Any]:
         return asdict(self)
@@ -244,11 +248,14 @@ def update(bid: str, patch: dict[str, Any]) -> Bot:
         bot = get(bid)
         if patch.get("effort") is not None and patch["effort"] not in EFFORTS:
             raise BotError("Unknown effort.")
+        if patch.get("commands") is not None and patch["commands"] not in COMMANDS:
+            raise BotError("Unknown command setting.")
         if patch.get("mascot") is not None:
             if not mascot_key(patch["mascot"]):
                 raise BotError("Unknown mascot.")
             patch = {**patch, "mascot": mascot_key(patch["mascot"])}
-        for key in ("role", "instructions", "provider", "model", "effort", "color", "paused", "mascot", "crew"):
+        for key in ("role", "instructions", "provider", "model", "effort", "color", "paused", "mascot", "crew",
+                    "commands"):
             if key in patch and patch[key] is not None:
                 setattr(bot, key, patch[key])
         if patch.get("name"):
@@ -260,6 +267,8 @@ def update(bid: str, patch: dict[str, Any]) -> Bot:
         bot.instructions = str(bot.instructions).strip()[:4000]
         bot.paused = bool(bot.paused)
         bot.crew = bool(bot.crew)
+        if bot.commands not in COMMANDS:
+            bot.commands = "ask"
         return save(bot)
 
 

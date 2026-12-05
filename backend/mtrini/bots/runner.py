@@ -15,7 +15,7 @@ from typing import Any
 
 from .. import bots
 from ..config import provider_settings
-from . import attachments, routines, skills
+from . import attachments, routines, skills, terminal
 
 ONE_AT_A_TIME = {"free", "compiwer-free"}  # the free models answer one request at a time per install
 RETRIES, RETRY_WAIT, MAX_WAIT = 3, 20, 15 * 60
@@ -194,6 +194,7 @@ async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, re
     while True:
         final, error, pending = "", "", None
         before = len(steps)
+        commands: dict[str, tuple[str, float]] = {}
         try:
             async for ev in run_agent(
                     root, bot.provider, bot.model, message, [], "ask" if is_cli else "bot", settings,
@@ -206,9 +207,21 @@ async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, re
                     steps.append(step)
                     _set(bot.id, "working", step["label"])
                     publish({"type": "step", "bot": bot.id, "step": step})
+                    if ev.get("tool") == "execute_command":  # the Terminal tab shows it while it runs
+                        cmd = str((ev.get("args") or {}).get("command") or "")
+                        commands[str(ev.get("id") or "")] = (cmd, time.time())
+                        publish({"type": "terminal", "bot": bot.id, "entry": {
+                            "id": str(ev.get("id") or ""), "who": "bot", "command": cmd, "output": "", "exit": None,
+                            "at": time.time(), "running": True}})
                 elif t == "tool_result":
                     if steps and steps[-1]["ok"] is None:
                         steps[-1]["ok"] = bool(ev.get("ok"))
+                    if ev.get("tool") == "execute_command" and str(ev.get("id") or "") in commands:
+                        cmd, at = commands.pop(str(ev.get("id") or ""))
+                        out, code = terminal.output_text(ev.get("output"), ev.get("error"))
+                        publish({"type": "terminal", "bot": bot.id, "entry": terminal.record(bot.id, {
+                            "id": str(ev.get("id") or ""), "who": "bot", "command": cmd, "output": out,
+                            "exit": code if ev.get("ok") else (code if code is not None else 1), "at": at})})
                 elif t == "assistant_delta":
                     publish({"type": "live", "bot": bot.id, "text": str(ev.get("delta", ""))[-2000:]})
                 elif t == "status" and ev.get("message"):
