@@ -145,9 +145,9 @@ namespace MtriniBotsSetup
 
             Progress(0.92, "Putting it in place");
             StopApp(dir);
-            if (Directory.Exists(dir)) Retry(delegate { Directory.Move(dir, old); });
-            Retry(delegate { Directory.Move(fresh, dir); });
+            Swap(dir, fresh, old);
             try { if (Directory.Exists(old)) Directory.Delete(old, true); } catch { }  // a locked leftover is harmless
+            try { if (Directory.Exists(fresh)) Directory.Delete(fresh, true); } catch { }
 
             Progress(0.96, "Adding shortcuts");
             string exe = System.IO.Path.Combine(dir, Paths.ExeName);
@@ -165,7 +165,23 @@ namespace MtriniBotsSetup
             Progress(0.1, "Closing Mtrini Bots");
             StopApp(dir);
             Progress(0.3, "Removing files");
-            Retry(delegate { if (Directory.Exists(dir)) Directory.Delete(dir, true); });
+            if (Directory.Exists(dir))
+            {
+                // Files first (these must go), then folders. A folder that something else holds open (an Explorer
+                // window, a file watcher) goes at the next sign-in instead.
+                string keep = System.IO.Path.Combine(dir, ".mtrini") + "\\";
+                bool kept = false;
+                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    if (f.StartsWith(keep, StringComparison.OrdinalIgnoreCase)) { kept = true; continue; }  // not ours to delete
+                    string file = f;
+                    Retry(delegate { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); });
+                }
+                RemoveEmptyFolders(dir, true);
+                if (Directory.Exists(dir) && !kept && Paths.TestRoot == null)
+                    using (RegistryKey once = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"))
+                        once.SetValue("MtriniBotsCleanup", "cmd.exe /c rmdir /s /q \"" + dir + "\"");
+            }
             Progress(0.8, "Removing shortcuts");
             foreach (string lnk in new[] { System.IO.Path.Combine(Paths.StartMenuDir, Paths.AppName + ".lnk"), System.IO.Path.Combine(Paths.DesktopDir, Paths.AppName + ".lnk") })
                 if (File.Exists(lnk)) File.Delete(lnk);
@@ -249,6 +265,73 @@ namespace MtriniBotsSetup
         }
 
         /// Files can stay locked for a moment after a process exits (antivirus, the search indexer). Try a few times.
+        /// Put the unpacked app (fresh) where the old one is (dir). Renaming whole folders is quickest, but Windows
+        /// refuses when anything holds a folder inside open, so then it goes file by file, undoing it all on failure.
+        /// A ".mtrini" folder the app may have made next to itself is kept as it is.
+        static void Swap(string dir, string fresh, string old)
+        {
+            if (!Directory.Exists(dir)) { Retry(delegate { Directory.Move(fresh, dir); }); return; }
+            string keep = System.IO.Path.Combine(dir, ".mtrini");
+            bool renamed = false;
+            for (int i = 0; i < 3 && !renamed; i++)
+            {
+                try { Directory.Move(dir, old); renamed = true; }
+                catch (IOException) { Thread.Sleep(500); }
+                catch (UnauthorizedAccessException) { Thread.Sleep(500); }
+            }
+            if (renamed)
+            {
+                string kept = System.IO.Path.Combine(old, ".mtrini");
+                try
+                {
+                    if (Directory.Exists(kept)) Directory.Move(kept, System.IO.Path.Combine(fresh, ".mtrini"));
+                    Retry(delegate { Directory.Move(fresh, dir); });
+                }
+                catch
+                {
+                    string back = System.IO.Path.Combine(fresh, ".mtrini");
+                    try { if (!Directory.Exists(kept) && Directory.Exists(back)) Directory.Move(back, kept); } catch { }
+                    try { if (!Directory.Exists(dir)) Directory.Move(old, dir); } catch { }  // the old version keeps working
+                    throw;
+                }
+                return;
+            }
+
+            List<string[]> moved = new List<string[]>();  // { from, to }, to undo
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    if (f.StartsWith(keep + "\\", StringComparison.OrdinalIgnoreCase)) continue;
+                    MoveFile(f, old + f.Substring(dir.Length), moved);
+                }
+                foreach (string f in Directory.GetFiles(fresh, "*", SearchOption.AllDirectories))
+                    MoveFile(f, dir + f.Substring(fresh.Length), moved);
+            }
+            catch
+            {
+                for (int i = moved.Count - 1; i >= 0; i--)
+                    try { File.Move(moved[i][1], moved[i][0]); } catch { }
+                throw;
+            }
+            RemoveEmptyFolders(dir, false);
+        }
+
+        static void MoveFile(string from, string to, List<string[]> moved)
+        {
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(to));
+            Retry(delegate { File.Move(from, to); });
+            moved.Add(new[] { from, to });
+        }
+
+        /// Remove empty folders under dir (and dir itself if asked), skipping any that cannot go.
+        static void RemoveEmptyFolders(string dir, bool self)
+        {
+            foreach (string d in Directory.GetDirectories(dir)) RemoveEmptyFolders(d, true);
+            if (self && Directory.GetFileSystemEntries(dir).Length == 0)
+                try { Directory.Delete(dir); } catch { }
+        }
+
         static void Retry(Action a)
         {
             for (int i = 0; ; i++)

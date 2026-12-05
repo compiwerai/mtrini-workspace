@@ -47,12 +47,27 @@ try {
   }
   $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MtriniBots.Test"
   if ((Get-ItemProperty $key).DisplayVersion -ne $version) { throw "The uninstall entry does not say $version." }
+  # Update over it while another program holds a folder inside open (as an Explorer window does), and keep a .mtrini.
+  $held = (Get-ChildItem (Join-Path $root "app\_internal") -Directory | Select-Object -First 1).FullName
+  New-Item -ItemType Directory -Force (Join-Path $root "app\.mtrini") | Out-Null
+  "x" | Set-Content (Join-Path $root "app\.mtrini\keep.txt")
+  $holder = Start-Process powershell.exe -ArgumentList "-NoProfile", "-Command", "Start-Sleep 60" -WorkingDirectory $held -WindowStyle Hidden -PassThru
+  try {
+    Start-Sleep -Milliseconds 500
+    $p = Start-Process -FilePath $out -ArgumentList "--silent", "--test-root", "`"$root`"" -PassThru -Wait
+    if ($p.ExitCode -ne 0) { throw "Updating over a folder in use failed (exit $($p.ExitCode)). See %TEMP%\MtriniBots-setup.log." }
+  } finally { Stop-Process -Id $holder.Id -Force -ErrorAction SilentlyContinue; $holder.WaitForExit() }
+  foreach ($f in "app\MtriniBots.exe", "app\uninstall.exe", "app\.mtrini\keep.txt") {
+    if (-not (Test-Path (Join-Path $root $f))) { throw "Updating left out $f." }
+  }
+  if ((Test-Path (Join-Path $root "app.new")) -or (Test-Path (Join-Path $root "app.old"))) { throw "Updating left app.new or app.old behind." }
+  Remove-Item -Recurse -Force (Join-Path $root "app\.mtrini")
   # The uninstaller hands over to a copy of itself in %TEMP% and returns, so wait for the copy to finish.
   $p = Start-Process -FilePath (Join-Path $root "app\uninstall.exe") -ArgumentList "--uninstall", "--silent", "--test-root", "`"$root`"" -PassThru -Wait
   if ($p.ExitCode -ne 0) { throw "Silent uninstall failed (exit $($p.ExitCode))." }
   for ($i = 0; $i -lt 60 -and ((Test-Path (Join-Path $root "app")) -or (Test-Path $key)); $i++) { Start-Sleep -Milliseconds 500 }
   if ((Test-Path (Join-Path $root "app")) -or (Test-Path $key)) { throw "Uninstall left the app folder or its uninstall entry behind. See %TEMP%\MtriniBots-setup.log." }
-  Write-Host "OK: installs, registers and removes itself"
+  Write-Host "OK: installs, updates over a folder in use, registers and removes itself"
 
   $h = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
   "$h  $(Split-Path $out -Leaf)" | Out-File -Encoding ascii -NoNewline "$out.sha256"
