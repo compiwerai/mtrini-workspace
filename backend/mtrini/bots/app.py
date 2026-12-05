@@ -25,6 +25,14 @@ app.add_api_route("/api/providers", _workspace.providers, methods=["GET"])
 app.add_api_route("/api/models", _workspace.api_models, methods=["GET"])
 
 
+@app.middleware("http")
+async def _own_address(request, call_next):
+    from . import crew
+
+    crew.remember(str(request.base_url))  # bots reach each other at the address this app really listens on
+    return await call_next(request)
+
+
 @app.get("/api/health")
 def health():
     return {"ok": True, "app": "mtrini-bots", "version": bots.__version__}

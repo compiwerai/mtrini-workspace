@@ -45,6 +45,16 @@ function mockApi() {
     if (url.endsWith('/resolve')) { state.inbox = state.inbox.map((i) => (i.kind === 'approval' ? { ...i, state: 'approved', read: true } : i)); return ok({}); }
     if (url.endsWith('/rules')) return ok({ rules: ['execute_command:git status', 'mcp__github__create_issue'] });
     if (url.endsWith('/rules/remove')) return ok({ rules: ['mcp__github__create_issue'] });
+    if (url.startsWith('/api/bots/scout/chats?')) {
+      const q = new URL(url, 'http://x').searchParams.get('q');
+      return ok({ chats: [{ n: 7, title: 'Flights to Lisbon', started: 1, ended: 2, count: 2 }],
+        hits: q ? [{ chat: 7, title: 'Flights to Lisbon', id: 'p2', role: 'assistant', ts: 2, snippet: 'TAP has one at 9:40' }] : [] });
+    }
+    if (url === '/api/bots/scout/chats/7' && method === 'GET') return ok({ messages: [
+      { id: 'p1', role: 'user', content: 'Find flights to Lisbon', ts: 1 }, { id: 'p2', role: 'assistant', content: 'TAP has one at 9:40', ts: 2 }] });
+    if (url === '/api/bots/scout/chats/7/open') return ok(bot({ session: 7 }));
+    if (url === '/api/bots/folders') return ok({ folders: [{ name: 'Downloads', path: 'C:/Users/you/Downloads' }] });
+    if (url.endsWith('/routines') && method === 'POST') return ok({ ...body, id: 'r2', when: 'When a file lands in Downloads', nextRun: 0 });
     if (url.endsWith('/routines')) return ok({ routines: [{ id: 'r1', title: 'What\'s new', prompt: 'x', kind: 'daily', time: '09:00', enabled: true, when: 'Every day at 09:00', nextRun: Date.now() / 1000 + 7200 }] });
     return ok({});
   }));
@@ -113,7 +123,7 @@ describe('Mtrini Bots', () => {
     const box = screen.getByLabelText('Message Scout');
     fireEvent.change(box, { target: { value: 'Thanks' } });
     fireEvent.keyDown(box, { key: 'Enter' });
-    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout/message')?.body).toEqual({ text: 'Thanks' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout/message')?.body).toEqual({ text: 'Thanks', files: [] }));
     expect(await screen.findByText(/Every day at 09:00/)).toBeTruthy();  // its routines, in the details beside the chat
     fireEvent.click(screen.getByRole('button', { name: /What's new/ }));
     expect(await screen.findByRole('button', { name: 'Test' })).toBeTruthy();
@@ -214,6 +224,55 @@ describe('Mtrini Bots', () => {
     await waitFor(() => expect(calls.some((c) => c.url === '/api/bots/agents/claude-code/link' && c.method === 'POST')).toBe(true));
     fireEvent.click(screen.getAllByRole('button', { name: 'New bot with it' })[0]);
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'New bot' })).toBeTruthy());
+  });
+
+  it('sends attached files with the message and shows what another bot asked', async () => {
+    state.bots = [bot()];
+    state.conversation = [{ id: 'm1', role: 'user', content: 'Top story today?', ts: 1, source: 'crew', asker: 'Atlas' },
+      { id: 'm2', role: 'user', content: 'Read this', ts: 2, files: [{ name: 'notes.txt', path: 'attachments/2026-12-05/notes.txt', mime: 'text/plain', size: 2048 }] }];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    expect(await screen.findByText('from Atlas')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Open notes.txt|notes.txt/ })).toBeTruthy();
+    const input = document.querySelector('input[type=file]') as HTMLInputElement;
+    const file = new File(['hello'], 'hello.txt', { type: 'text/plain' });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByRole('button', { name: 'Remove hello.txt' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));  // a file alone is enough to send
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout/message')?.body).toEqual(
+      { text: '', files: [{ name: 'hello.txt', mime: 'text/plain', data: btoa('hello') }] }));
+    expect(screen.queryByRole('button', { name: 'Remove hello.txt' })).toBeNull();
+  });
+
+  it('finds an old conversation in past chats and carries it on', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'More for Scout' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Past chats/ }));
+    expect(await screen.findByText('Flights to Lisbon')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Search past chats'), { target: { value: 'tap' } });
+    fireEvent.click(await screen.findByRole('button', { name: /TAP has one at 9:40/ }));
+    expect(await screen.findByText('Find flights to Lisbon')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Carry on here' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/bots/scout/chats/7/open' && c.method === 'POST')).toBe(true));
+  });
+
+  it('makes a routine that runs when a file lands in a folder, and turns asking other bots off', async () => {
+    state.bots = [bot()];
+    render(<BotsApp />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Scout' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New routine' }));
+    fireEvent.change(screen.getByLabelText('When to run'), { target: { value: 'folder' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Downloads' }));
+    fireEvent.change(screen.getByLabelText('Only files like'), { target: { value: '*.pdf' } });
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Invoices' } });
+    fireEvent.change(screen.getByLabelText('Instruction'), { target: { value: 'File each invoice' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save routine' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout/routines' && c.method === 'POST')?.body).toMatchObject(
+      { kind: 'folder', folder: 'C:/Users/you/Downloads', pattern: '*.pdf', title: 'Invoices' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Scout can ask other bots' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/scout' && c.method === 'PATCH')?.body).toEqual({ crew: false }));
   });
 
   it('renders bot text safely', () => {

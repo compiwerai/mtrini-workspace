@@ -101,7 +101,8 @@ def recipe(bid: str) -> dict[str, Any]:
     keep = ("title", "prompt", "kind", "time", "minutes", "days")
     return {"mtriniBot": RECIPE_VERSION, "name": bot.name, "role": bot.role, "instructions": bot.instructions,
             "mascot": bot.mascot, "color": bot.color,
-            "routines": [{k: r[k] for k in keep if k in r} for r in _routines.load(bid)]}
+            # A folder routine watches a folder on this computer: it does not travel (and its path stays private).
+            "routines": [{k: r[k] for k in keep if k in r} for r in _routines.load(bid) if r.get("kind") != "folder"]}
 
 
 def encode(r: dict[str, Any]) -> str:

@@ -11,6 +11,7 @@ anyio>=4
 sse-starlette>=2.1
 click>=8.1
 pywebview>=5  # desktop app window (WebView2); server still runs without it
+pypdf>=4  # text out of PDFs you attach to a bot message
 # tests
 pytest>=8
 pytest-asyncio>=0.23

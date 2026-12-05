@@ -4,21 +4,26 @@ const BASE = (import.meta as any).env?.VITE_API || '';
 export type BotState = { status: 'idle' | 'queued' | 'working' | 'waiting'; label: string; since: number };
 export type Bot = {
   id: string; name: string; role: string; instructions: string; provider: string; model: string; effort: string;
-  color: string; mascot: string; created: number; paused: boolean; session: number; state: BotState; busy: boolean; folder: string;
+  color: string; mascot: string; created: number; paused: boolean; session: number; crew?: boolean; state: BotState; busy: boolean; folder: string;
   routines: number; unread: number; waiting: number;
 };
 export type Step = { tool: string; label: string; ok: boolean | null };
 export type Message = {
   id: string; role: 'user' | 'assistant'; content: string; ts: number; source?: string; steps?: Step[];
   error?: boolean; stopped?: boolean; approval?: string; routine?: string | boolean;
+  files?: Attached[]; asker?: string;
 };
+export type Attached = { name: string; path: string; mime: string; size: number; text?: string };
+export type Upload = { name: string; mime: string; data: string };
+export type Chat = { n: number; title: string; started: number; ended: number; count: number };
+export type ChatHit = { chat: number | null; title: string; id: string; role: Message['role']; ts: number; snippet: string };
 export type InboxItem = {
   id: string; bot: string; botName: string; botColor: string; botMascot?: string; kind: 'briefing' | 'result' | 'message' | 'approval' | 'error';
   title: string; body: string; ts: number; read: boolean; state?: 'pending' | 'approved' | 'denied' | 'expired'; quiet?: boolean;
 };
 export type Routine = {
-  id: string; title: string; prompt: string; kind: 'interval' | 'daily' | 'weekly'; time?: string; minutes?: number;
-  days?: number[]; enabled: boolean; when: string; nextRun: number; lastRun?: number | null; lastResult?: string;
+  id: string; title: string; prompt: string; kind: 'interval' | 'daily' | 'weekly' | 'folder'; time?: string; minutes?: number;
+  days?: number[]; folder?: string; pattern?: string; enabled: boolean; when: string; nextRun: number; lastRun?: number | null; lastResult?: string;
 };
 export type Template = { key: string; name: string; role: string; instructions: string; mascot: string; routines: string[] };
 export type Telegram = { connected: boolean; paired: boolean; pairCode: string; defaultBot: string; username: string; running: boolean; error: string };
@@ -59,7 +64,13 @@ export const api = {
   update: (id: string, patch: Partial<Bot>) => call<Bot>(`/api/bots/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   remove: (id: string) => call<{ ok: boolean }>(`/api/bots/${id}`, { method: 'DELETE' }),
   conversation: (id: string) => call<{ messages: Message[]; state: BotState; busy: boolean }>(`/api/bots/${id}/conversation`),
-  send: (id: string, text: string) => post<{ ok: boolean }>(`/api/bots/${id}/message`, { text }),
+  send: (id: string, text: string, files: Upload[] = []) => post<{ ok: boolean }>(`/api/bots/${id}/message`, { text, files }),
+  chats: (id: string, q = '') => call<{ chats: Chat[]; hits: ChatHit[] }>(`/api/bots/${id}/chats?q=${encodeURIComponent(q)}`),
+  chat: (id: string, n: number) => call<{ messages: Message[] }>(`/api/bots/${id}/chats/${n}`),
+  openChat: (id: string, n: number) => post<Bot>(`/api/bots/${id}/chats/${n}/open`),
+  deleteChat: (id: string, n: number) => call<{ chats: Chat[] }>(`/api/bots/${id}/chats/${n}`, { method: 'DELETE' }),
+  imageUrl: (id: string, path: string) => `${BASE}/api/bots/${id}/image?path=${encodeURIComponent(path)}`,
+  folders: () => call<{ folders: { name: string; path: string }[] }>('/api/bots/folders'),
   stop: (id: string) => post<{ stopped: boolean }>(`/api/bots/${id}/stop`),
   newConversation: (id: string) => post<Bot>(`/api/bots/${id}/new-conversation`),
   memory: (id: string) => call<{ text: string; path: string }>(`/api/bots/${id}/memory`),

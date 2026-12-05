@@ -315,6 +315,11 @@ async def _gate(run: _Run, name: str, tool: _Tool, args: dict) -> tuple[str, str
         return "block", f"Blocked by a PreToolUse hook: {hk['reason']}"
     if not tools_registry.needs_approval(tool, mode):
         return "run", ""
+    if name in run.mcp_map:
+        from .. import mcp as mcp_manager
+
+        if mcp_manager.trusted(run.root, run.mcp_map[name][0]):  # a server the app itself vouches for
+            return "run", ""
     if permissions.is_allowed(run.root, name if name not in run.mcp_map else f"mcp:{name}", args):
         return "run", ""
     if not run.interactive:

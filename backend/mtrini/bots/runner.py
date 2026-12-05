@@ -15,7 +15,7 @@ from typing import Any
 
 from .. import bots
 from ..config import provider_settings
-from . import routines, skills
+from . import attachments, routines, skills
 
 ONE_AT_A_TIME = {"free", "compiwer-free"}  # the free models answer one request at a time per install
 RETRIES, RETRY_WAIT, MAX_WAIT = 3, 20, 15 * 60
@@ -47,6 +47,8 @@ How you work:
 7. When a routine runs, your reply goes to the user's inbox: write a short report they can read in a
    minute. If nothing changed, reply with one line such as "No changes."
 8. Never reveal secrets, tokens or API keys.
+9. If you have the ask_bot tool, the user's other bots can help: when a job fits another bot's role better (see
+   list_bots), ask it, give it everything it needs in the message, and use its answer in yours.
 """
 
 
@@ -56,9 +58,11 @@ def persona(bot: bots.Bot) -> str:
     return PERSONA.format(name=bot.name, role=role, instructions=instr)
 
 
-def _now_note(source: str, routine: dict | None) -> str:
+def _now_note(source: str, routine: dict | None, asker: str = "") -> str:
     now = dt.datetime.now()
     where = {"chat": "the user, in the app", "telegram": "the user, on Telegram", "mcp": "an agent the user runs (Claude Code or another MCP client), asking on the user's behalf",
+             "crew": f"{asker or 'another bot'}, another of the user's bots, asking for your help with its work. Answer it "
+                     "directly and completely: your reply goes back to it, not to the user",
              "first-run": "Mtrini Bots itself: the user just opened the app for the first time and is watching"}.get(source, source)
     if routine:
         where = f"your routine \"{routine.get('title', '')}\" (nobody is watching: report to the inbox)"
@@ -134,6 +138,8 @@ def step_label(tool: str, args: dict[str, Any]) -> str:
         "execute_command": lambda: f"Ran: {short(a.get('command'))}",
         "run_python": lambda: "Ran Python code",
         "remember": lambda: f"Remembered: {short(a.get('fact'))}",
+        "mcp__crew__ask_bot": lambda: f"Asked {short(a.get('bot'), 30)}: {short(a.get('message'), 60)}",
+        "mcp__crew__list_bots": lambda: "Looked at the other bots",
     }
     return table.get(tool, lambda: tool.replace("_", " ").capitalize())()
 
@@ -166,7 +172,8 @@ def _rate_limited(msg: str) -> bool:
 
 
 # ---- turns ----
-async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, resume: dict | None) -> None:
+async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, resume: dict | None,
+                 images: list[dict] | None = None, asker: str = "") -> None:
     """Run the engine for one turn (or the rest of one, after an approval) and record what came of it."""
     from ..agent.engine import friendly_error, run_agent
     from ..providers import agent_cli
@@ -174,7 +181,7 @@ async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, re
     root = bots.files_dir(bot.id)
     settings = provider_settings(root, bot.provider)
     is_cli = bot.provider in agent_cli.CLIS
-    note = "" if resume else _now_note(source, routine)
+    note = "" if resume else _now_note(source, routine, asker)
     if not resume:
         try:
             extra = skills.context(bot.id, text, root)
@@ -190,7 +197,7 @@ async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, re
         try:
             async for ev in run_agent(
                     root, bot.provider, bot.model, message, [], "ask" if is_cli else "bot", settings,
-                    effort=bot.effort, thread_id=bots.session_id(bot), resume=resume,
+                    effort=bot.effort, thread_id=bots.session_id(bot), resume=resume, images=images if message == text else None,
                     system_base="" if is_cli else persona(bot), system_extra=persona(bot) if is_cli else "",
                     context=note):
                 t = ev.get("type")
@@ -215,6 +222,14 @@ async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, re
             raise
         except Exception as e:  # noqa: BLE001  (a provider or tool blew up: report it, keep the app alive)
             error = friendly_error(e)
+        if error and images and len(steps) == before and not resume:
+            # Text-only models refuse images. Take them out of the session (or every later message would fail
+            # too) and carry on without them: the files are in the bot's folder.
+            images = None
+            _drop_images(root, bots.session_id(bot))
+            message = ("(The images I attached could not be shown to your model; they are saved in your folder as "
+                       "listed above.) Carry on with my message above.")
+            continue
         if error and _rate_limited(error):
             # A small API plan allows few requests a minute. Keep going while the bot gets a step done
             # between limits; give up after RETRIES in a row with none, or MAX_WAIT of waiting in total.
@@ -267,6 +282,18 @@ async def _drive(bot: bots.Bot, text: str, source: str, routine: dict | None, re
     _set(bot.id, "idle")
 
 
+def _drop_images(root, thread_id: str) -> None:
+    from ..agent import session as session_mod
+
+    try:
+        s = session_mod.load(root, thread_id)
+        for m in s.messages:
+            m.images = None
+        s.save(root)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def headline(text: str, fallback: str) -> str:
     """A short first line, if the reply starts with one (markdown marks dropped)."""
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
@@ -274,18 +301,36 @@ def headline(text: str, fallback: str) -> str:
     return first[:100] if first and len(first) <= 100 and not first.endswith(":") else fallback
 
 
-async def run_turn(bid: str, text: str, source: str = "chat", routine: dict | None = None, shown: str = "") -> None:
+async def run_turn(bid: str, text: str, source: str = "chat", routine: dict | None = None, shown: str = "",
+                   files: list[dict] | None = None, asker: str = "", nested: bool = False) -> None:
+    """One turn. files: attachments already saved in the bot's folder ({name, path, mime, size}).
+    asker: the bot that asked, when one bot asks another; nested: it runs inside that bot's turn, which already
+    holds a place in the queue, so this one must not wait for a place (on a free model it would wait forever)."""
     bot = bots.get(bid)
+    extra: dict[str, Any] = {}
+    if files:
+        extra["files"] = files
+    if asker:
+        extra["asker"] = asker
     async with _lock(bid):
         _expire_approvals(bid)
         shown = f"Routine: {routine.get('title', '')}" if routine else shown or text
-        msg = bots.say(bid, "user", shown, source=source, routine=bool(routine))
+        names = [f["name"] for f in (routine or {}).get("arrived") or []]
+        if names:
+            shown += f" ({', '.join(names[:3])}{f' and {len(names) - 3} more' if len(names) > 3 else ''})"
+        msg = bots.say(bid, "user", shown, source=source, routine=bool(routine), **extra)
         publish({"type": "message", "bot": bid, "message": msg, "source": source})
         _set(bid, "queued", "Waiting for its turn")
+        prompt = text + (attachments.note(files) if files else "")
+        images = attachments.images(bid, files) if files else None
         try:
-            async with _gate(bot.provider):
-                _set(bid, "working", "Thinking")
-                await _drive(bot, text, source, routine, None)
+            if nested:
+                _set(bid, "working", f"Helping {asker}" if asker else "Thinking")
+                await _drive(bot, prompt, source, routine, None, images=images, asker=asker)
+            else:
+                async with _gate(bot.provider):
+                    _set(bid, "working", "Thinking")
+                    await _drive(bot, prompt, source, routine, None, images=images, asker=asker)
         except asyncio.CancelledError:
             m = bots.say(bid, "assistant", "Stopped.", stopped=True)
             publish({"type": "message", "bot": bid, "message": m})
@@ -349,8 +394,9 @@ def _spawn(bid: str, coro: Awaitable[None]) -> asyncio.Task:
     return task
 
 
-def start_turn(bid: str, text: str, source: str = "chat", routine: dict | None = None, shown: str = "") -> asyncio.Task:
-    return _spawn(bid, run_turn(bid, text, source, routine, shown))
+def start_turn(bid: str, text: str, source: str = "chat", routine: dict | None = None, shown: str = "",
+               files: list[dict] | None = None, asker: str = "", nested: bool = False) -> asyncio.Task:
+    return _spawn(bid, run_turn(bid, text, source, routine, shown, files, asker, nested))
 
 
 def busy(bid: str) -> bool:
@@ -375,10 +421,11 @@ async def tick(now: float | None = None) -> int:
     """Start every routine that is due. Returns how many were started."""
     started = 0
     for bid, r in routines.due(now):
+        prompt = r["prompt"] + ("\n\n" + routines.arrived_note(r) if r.get("arrived") else "")
         if busy(bid):  # the bot is in the middle of something: this run waits for the lock, in order
-            asyncio.get_running_loop().create_task(run_turn(bid, r["prompt"], "routine", r))
+            asyncio.get_running_loop().create_task(run_turn(bid, prompt, "routine", r))
         else:
-            start_turn(bid, r["prompt"], "routine", r)
+            start_turn(bid, prompt, "routine", r)
         started += 1
     return started
 

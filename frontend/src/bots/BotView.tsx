@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ago, api, until, type Bot, type BotEvent, type FirstRun, type InboxItem, type Message, type Provider, type Routine } from './api';
+import {
+  ago, api, until, type Attached, type Bot, type BotEvent, type Chat as PastChat, type ChatHit, type FirstRun, type InboxItem, type Message,
+  type Provider, type Routine, type Upload,
+} from './api';
 import { MASCOT_NAMES, SHAPES, shapeKey } from './mascots';
 import { Avatar, Dialog, Icon, Menu, Rich } from './parts';
 import { CardCanvas, cardData, ShareCard, ShareRecipe } from './Share';
@@ -27,6 +30,7 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings
   const [editing, setEditing] = useState(false);
   const [recipe, setRecipe] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [past, setPast] = useState(false);
   const toggleDetails = () => setDetails((d) => { localStorage.setItem(DETAILS, d ? 'closed' : 'open'); return !d; });
   const busy = bot.state.status === 'working' || bot.state.status === 'queued';
 
@@ -35,7 +39,7 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings
     catch (e: any) { notify(e.message, true); }
   };
   const togglePause = async () => { try { await api.update(bot.id, { paused: !bot.paused }); onChanged(); } catch (e: any) { notify(e.message, true); } };
-  const fresh = async () => { try { await api.newConversation(bot.id); notify(`${bot.name} starts a new conversation. Its memory and files are kept.`); onChanged(); } catch (e: any) { notify(e.message, true); } };
+  const fresh = async () => { try { await api.newConversation(bot.id); notify(`${bot.name} starts a new conversation. The last one is in Past chats.`); onChanged(); } catch (e: any) { notify(e.message, true); } };
   const remove = async () => { try { await api.remove(bot.id); onDeleted(); } catch (e: any) { notify(e.message, true); } };
 
   return (
@@ -53,6 +57,7 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings
           { label: 'Edit bot', icon: 'edit', onClick: () => setEditing(true) },
           { label: bot.paused ? 'Resume' : 'Pause', icon: bot.paused ? 'play' : 'pause', onClick: togglePause },
           { label: 'New conversation', icon: 'plus', onClick: fresh },
+          { label: 'Past chats', icon: 'history', onClick: () => setPast(true) },
           { label: 'Share recipe', icon: 'share', onClick: () => setRecipe(true) },
           { label: 'Delete bot', icon: 'trash', danger: true, onClick: () => setConfirm(true) },
         ]} />
@@ -65,7 +70,85 @@ export function BotView({ bot, subscribe, hasBrowser, items, onInbox, onSettings
       {editing ? <EditBot bot={bot} notify={notify} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); }} /> : null}
       {recipe ? <ShareRecipe bot={bot} notify={notify} onClose={() => setRecipe(false)} /> : null}
       {confirm ? <DeleteBot bot={bot} onClose={() => setConfirm(false)} onDelete={remove} /> : null}
+      {past ? <PastChats bot={bot} notify={notify} onClose={() => setPast(false)} onOpened={() => { setPast(false); onChanged(); }} /> : null}
     </>
+  );
+}
+
+// Earlier conversations: "New conversation" keeps the old one here, to read, search, carry on or delete.
+export function PastChats({ bot, notify, onClose, onOpened }: { bot: Bot; notify: Notify; onClose: () => void; onOpened: () => void }) {
+  const [q, setQ] = useState('');
+  const [list, setList] = useState<PastChat[] | null>(null);
+  const [hits, setHits] = useState<ChatHit[]>([]);
+  const [view, setView] = useState<{ chat: PastChat; messages: Message[]; at?: string } | null>(null);
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      api.chats(bot.id, q).then((r) => { setList(r.chats); setHits(r.hits); }).catch(() => setList([]));
+    }, q ? 250 : 0);
+    return () => window.clearTimeout(t);
+  }, [bot.id, q]);
+  const busy = bot.state.status === 'working' || bot.state.status === 'queued';
+  const show = (c: PastChat, at?: string) => api.chat(bot.id, c.n).then((r) => setView({ chat: c, messages: r.messages, at })).catch((e) => notify(e.message, true));
+  const hit = (h: ChatHit) => {
+    if (h.chat === null) { onClose(); return; }  // it is in the conversation on screen
+    const c = list?.find((x) => x.n === h.chat);
+    if (c) show(c, h.id);
+  };
+  const carryOn = async () => {
+    if (!view) return;
+    try { await api.openChat(bot.id, view.chat.n); notify(`Back in "${view.chat.title}"`); onOpened(); } catch (e: any) { notify(e.message, true); }
+  };
+  const remove = async () => {
+    if (!view) return;
+    try { setList((await api.deleteChat(bot.id, view.chat.n)).chats); setView(null); notify('Conversation deleted'); } catch (e: any) { notify(e.message, true); }
+  };
+  useEffect(() => { if (view?.at) document.getElementById(`past-${view.at}`)?.scrollIntoView?.({ block: 'center' }); }, [view]);
+
+  if (view) {
+    return (
+      <Dialog title={view.chat.title} className="wide" onClose={onClose}>
+        <div className="pastview">
+          {view.messages.map((m) => (
+            <div key={m.id} id={`past-${m.id}`} className={`pastmsg ${m.role} ${m.id === view.at ? 'found' : ''}`}>
+              <small>{m.role === 'user' ? (m.asker ? `From ${m.asker}` : m.routine ? 'Routine' : 'You') : bot.name} · {day(m.ts)}</small>
+              {m.role === 'user' ? <p>{m.content}</p> : <Rich text={m.content} className={`text ${m.error ? 'bad' : ''}`} />}
+            </div>
+          ))}
+        </div>
+        <div className="foot">
+          <button className="btn danger" style={{ marginRight: 'auto' }} onClick={remove}><Icon name="trash" />Delete</button>
+          <button className="btn ghost" onClick={() => setView(null)}>Back</button>
+          <button className="btn primary" disabled={busy} title={busy ? `Wait until ${bot.name} has finished` : undefined} onClick={carryOn}>Carry on here</button>
+        </div>
+      </Dialog>
+    );
+  }
+  return (
+    <Dialog title="Past chats" intro={`Conversations with ${bot.name} before the one on screen. Carry one on and ${bot.name} picks it up where it was.`} onClose={onClose}>
+      <div className="find wide"><Icon name="search" />
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search what was said" aria-label="Search past chats" /></div>
+      {q.trim() ? (
+        hits.length === 0 ? <p className="hint">Nothing found for "{q.trim()}".</p> : (
+          <ul className="pastlist">
+            {hits.map((h) => (
+              <li key={`${h.chat}-${h.id}`}><button onClick={() => hit(h)}>
+                <b>{h.title}</b><small>{h.role === 'user' ? 'You' : bot.name}: {h.snippet}</small><span className="hint">{ago(h.ts)}</span>
+              </button></li>
+            ))}
+          </ul>
+        )
+      ) : list === null ? null : list.length === 0 ? (
+        <p className="hint">None yet. When you start a new conversation, this one is kept here.</p>
+      ) : (
+        <ul className="pastlist">
+          {list.map((c) => (
+            <li key={c.n}><button onClick={() => show(c)}>
+              <b>{c.title}</b><small>{c.count} {c.count === 1 ? 'message' : 'messages'}</small><span className="hint">{ago(c.ended)}</span>
+            </button></li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
   );
 }
 
@@ -74,6 +157,34 @@ export function DeleteBot({ bot, onClose, onDelete }: { bot: Bot; onClose: () =>
     <Dialog title={`Delete ${bot.name}?`} intro="This removes the bot, its folder and files, its memory, its routines and its inbox. It can't be undone." onClose={onClose}>
       <div className="foot"><button className="btn ghost" onClick={onClose}>Keep it</button><button className="btn danger" onClick={onDelete}>Delete {bot.name}</button></div>
     </Dialog>
+  );
+}
+
+const MAX_FILES = 8;
+const MAX_FILE = 25 * 1024 * 1024;
+const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+const upload = (f: File) => new Promise<Upload>((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve({ name: f.name, mime: f.type || 'application/octet-stream', data: String(r.result).split(',', 2)[1] || '' });
+  r.onerror = () => reject(new Error(`Could not read ${f.name}`));
+  r.readAsDataURL(f);
+});
+
+// Files on a message you sent: pictures as small previews, the rest by name.
+function Sent({ bot, files }: { bot: Bot; files: Attached[] }) {
+  const [open, setOpen] = useState<{ path: string; text: string; binary?: boolean } | null>(null);
+  const view = (f: Attached) => api.file(bot.id, f.text || f.path).then((r) => setOpen({ ...r, path: f.name })).catch(() => {});
+  return (
+    <div className="sentfiles">
+      {files.map((f) => f.mime.startsWith('image/')
+        ? <img key={f.path} className="thumb" src={api.imageUrl(bot.id, f.path)} alt={f.name} title={f.name} />
+        : <button key={f.path} className="fchip" onClick={() => view(f)} title={`Open ${f.name}`}><Icon name="file" /><span>{f.name}</span><small>{size(f.size)}</small></button>)}
+      {open ? (
+        <Dialog title={open.path} className="wide" onClose={() => setOpen(null)}>
+          {open.binary ? <p className="hint">This file is not text. It is in {bot.name}'s folder.</p> : <pre className="file">{open.text}</pre>}
+        </Dialog>
+      ) : null}
+    </div>
   );
 }
 
@@ -110,7 +221,8 @@ function Chat({ bot, subscribe, notify, items, onInbox, onChanged, firstRun, onF
   const working = bot.state.status === 'working' || bot.state.status === 'queued';
   const asks = items.filter((i) => i.bot === bot.id && i.kind === 'approval' && i.state === 'pending');
 
-  const load = useCallback(() => { api.conversation(bot.id).then((r) => setMsgs(r.messages)).catch(() => {}); }, [bot.id]);
+  // A new or reopened conversation changes the session: load that one.
+  const load = useCallback(() => { api.conversation(bot.id).then((r) => setMsgs(r.messages)).catch(() => {}); }, [bot.id, bot.session]);
   useEffect(() => { setMsgs([]); load(); }, [load]);
   useEffect(() => subscribe((ev) => {
     if (!('bot' in ev) || ev.bot !== bot.id) return;
@@ -119,12 +231,29 @@ function Chat({ bot, subscribe, notify, items, onInbox, onChanged, firstRun, onF
   }), [subscribe, bot.id, load]);
   useEffect(() => { end.current?.scrollIntoView?.({ block: 'end' }); }, [msgs, bot.state.label, asks.length]);
 
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const attach = (list: FileList | File[] | null) => {
+    const add = Array.from(list || []);
+    if (!add.length) return;
+    const big = add.find((f) => f.size > MAX_FILE);
+    if (big) notify(`${big.name} is over 25 MB.`, true);
+    setFiles((cur) => {
+      const next = [...cur, ...add.filter((f) => f.size <= MAX_FILE)];
+      if (next.length > MAX_FILES) notify(`Attach up to ${MAX_FILES} files at a time.`, true);
+      return next.slice(0, MAX_FILES);
+    });
+  };
+
   const send = async (value: string) => {
     const t = value.trim();
-    if (!t || working) return;
-    setText('');
+    if ((!t && !files.length) || working) return;
+    const sending = files;
+    setText(''); setFiles([]);
     setLaunch(true); window.setTimeout(() => setLaunch(false), 450);
-    try { await api.send(bot.id, t); } catch (e: any) { notify(e.message, true); setText(t); }
+    try { await api.send(bot.id, t, await Promise.all(sending.map(upload))); }
+    catch (e: any) { notify(e.message, true); setText(t); setFiles(sending); }
   };
   const answer = async (i: InboxItem, decision: 'allow' | 'always' | 'deny') => {
     try { await api.resolve(i.bot, i.id, decision); } catch (e: any) { notify(e.message, true); }
@@ -156,9 +285,10 @@ function Chat({ bot, subscribe, notify, items, onInbox, onChanged, firstRun, onF
           return m.role === 'user' ? (
             <React.Fragment key={m.id}>{sep}
               <div className="msg user">
-                <div className={`said ${m.routine ? 'auto' : ''}`}>{m.content}</div>
-                {m.routine || m.source === 'telegram' || prefs.times
-                  ? <div className="when">{[prefs.times ? stamp(m.ts) : '', m.routine ? 'on schedule' : m.source === 'telegram' ? 'from Telegram' : ''].filter(Boolean).join(' · ')}</div> : null}
+                {m.files?.length ? <Sent bot={bot} files={m.files} /> : null}
+                <div className={`said ${m.routine || m.asker ? 'auto' : ''}`}>{m.content}</div>
+                {m.routine || m.asker || m.source === 'telegram' || prefs.times
+                  ? <div className="when">{[prefs.times ? stamp(m.ts) : '', m.routine ? 'on schedule' : m.asker ? `from ${m.asker}` : m.source === 'telegram' ? 'from Telegram' : ''].filter(Boolean).join(' · ')}</div> : null}
               </div>
             </React.Fragment>
           ) : (
@@ -209,10 +339,27 @@ function Chat({ bot, subscribe, notify, items, onInbox, onChanged, firstRun, onF
       </div>
       {sharing ? <ShareCard bot={bot} text={sharing.content} title={typeof sharing.routine === 'string' ? sharing.routine : ''} notify={notify}
         onClose={() => setSharing(null)} /> : null}
-      <div className="composer">
+      <div className={`composer ${dragging ? 'dropping' : ''}`}
+        onDragOver={(e) => { if (!bot.paused && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); if (!bot.paused) attach(e.dataTransfer.files); }}>
+        {files.length ? (
+          <div className="pending" aria-label="Attached files">
+            {files.map((f, i) => (
+              <span key={`${f.name}-${i}`} className="fchip">
+                <Icon name="file" /><span>{f.name}</span><small>{size(f.size)}</small>
+                <button className="btn ghost iconbtn sm" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}><Icon name="x" /></button>
+              </span>
+            ))}
+          </div>
+        ) : null}
         <div className="box">
+          <input ref={picker} type="file" multiple hidden aria-hidden="true" tabIndex={-1}
+            onChange={(e) => { attach(e.target.files); e.target.value = ''; }} />
+          <button className="btn ghost iconbtn attach" aria-label="Attach files" title="Attach files" disabled={bot.paused} onClick={() => picker.current?.click()}><Icon name="clip" /></button>
           <textarea ref={box} rows={1} value={text} spellCheck={prefs.spellcheck} placeholder={bot.paused ? `${bot.name} is paused` : `Message ${bot.name}`} disabled={bot.paused}
             aria-label={`Message ${bot.name}`} onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => { const pasted = Array.from(e.clipboardData?.files || []); if (pasted.length) { e.preventDefault(); attach(pasted); } }}
             onKeyDown={(e) => {
               const enterSends = localStorage.getItem('bots.enterSends') !== 'false';
               if (e.key === 'Enter' && (enterSends ? !e.shiftKey && !e.ctrlKey : e.ctrlKey || e.metaKey)) { e.preventDefault(); send(text); }
@@ -220,7 +367,7 @@ function Chat({ bot, subscribe, notify, items, onInbox, onChanged, firstRun, onF
           <ModelSwitch bot={bot} notify={notify} onChanged={onChanged} disabled={working} />
           {working
             ? <button className="btn iconbtn" aria-label="Stop" title="Stop" onClick={() => api.stop(bot.id).catch((e) => notify(e.message, true))}><Icon name="stop" /></button>
-            : <button className={`btn primary iconbtn send ${launch ? 'launch' : ''}`} aria-label="Send" disabled={!text.trim() || bot.paused} onClick={() => send(text)}><Icon name="up" /></button>}
+            : <button className={`btn primary iconbtn send ${launch ? 'launch' : ''}`} aria-label="Send" disabled={(!text.trim() && !files.length) || bot.paused} onClick={() => send(text)}><Icon name="up" /></button>}
         </div>
       </div>
     </div>
@@ -275,7 +422,7 @@ function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors, onSkil
 
       <section>
         <div className="dhead"><span>Routines</span><button className="btn ghost iconbtn sm" aria-label="New routine" title="New routine" onClick={() => setEdit({ ...BLANK })}><Icon name="plus" /></button></div>
-        {routinesList.length === 0 ? <p className="hint">Nothing on a schedule yet. Add one: every morning, every few hours, or on chosen days.</p> : (
+        {routinesList.length === 0 ? <p className="hint">Nothing on a schedule yet. Add one: every morning, every few hours, on chosen days, or when a file lands in a folder.</p> : (
           <ul className="routinelist">
             {routinesList.map((r) => (
               <li key={r.id}>
@@ -306,6 +453,9 @@ function About({ bot, subscribe, notify, onChanged, onEdit, onConnectors, onSkil
           <dt>Effort</dt><dd>{EFFORTS.find((e) => e[0] === (bot.effort || 'off'))?.[1] || bot.effort}</dd>
           <dt>Folder</dt><dd className="mono" title={bot.folder}>{bot.folder}</dd>
         </dl>
+        <div className="setting slim"><div className="grow"><b>Can ask other bots</b><small>{bot.crew === false ? `${bot.name} works alone.` : `${bot.name} can hand a question to another bot and use its answer.`}</small></div>
+          <button className={`switch ${bot.crew === false ? '' : 'on'}`} role="switch" aria-checked={bot.crew !== false} aria-label={`${bot.name} can ask other bots`}
+            onClick={() => api.update(bot.id, { crew: bot.crew === false }).then(onChanged).catch((e) => notify(e.message, true))} /></div>
         <div className="setting slim"><div className="grow"><b>Notifications</b><small>{muted ? 'Muted: reports still reach the inbox.' : 'As in Settings.'}</small></div>
           <button className={`switch ${muted ? '' : 'on'}`} role="switch" aria-checked={!muted} aria-label={`Notifications from ${bot.name}`}
             onClick={() => set({ muted: muted ? prefs.muted.filter((x) => x !== bot.id) : [...prefs.muted, bot.id] })} /></div>
@@ -351,25 +501,42 @@ const BLANK: Partial<Routine> = { title: '', prompt: '', kind: 'daily', time: '0
 function RoutineEditor({ bot, value, onClose, onSaved }: { bot: Bot; value: Partial<Routine>; onClose: () => void; onSaved: () => void }) {
   const [edit, setEdit] = useState(value);
   const [err, setErr] = useState('');
+  const [common, setCommon] = useState<{ name: string; path: string }[]>([]);
+  useEffect(() => { if (edit.kind === 'folder' && !common.length) api.folders().then((r) => setCommon(r.folders)).catch(() => {}); }, [edit.kind]);  // eslint-disable-line react-hooks/exhaustive-deps
   const save = async () => { try { await api.saveRoutine(bot.id, edit); onSaved(); } catch (e: any) { setErr(e.message); } };
+  const folder = edit.kind === 'folder';
   return (
-    <Dialog title={edit.id ? 'Edit routine' : 'New routine'} intro={`What should ${bot.name} do, and when? It runs while this computer is on, and reports to your inbox.`} onClose={onClose}>
+    <Dialog title={edit.id ? 'Edit routine' : 'New routine'} intro={folder
+      ? `${bot.name} gets each new file as a copy in its folder, and reports to your inbox. It watches while this computer is on.`
+      : `What should ${bot.name} do, and when? It runs while this computer is on, and reports to your inbox.`} onClose={onClose}>
       <div className="field"><label htmlFor="r-title">Name</label>
-        <input id="r-title" value={edit.title || ''} onChange={(e) => setEdit({ ...edit, title: e.target.value })} placeholder="Morning briefing" /></div>
+        <input id="r-title" value={edit.title || ''} onChange={(e) => setEdit({ ...edit, title: e.target.value })} placeholder={folder ? 'File my invoices' : 'Morning briefing'} /></div>
       <div className="field"><label htmlFor="r-prompt">Instruction</label>
         <textarea id="r-prompt" value={edit.prompt || ''} onChange={(e) => setEdit({ ...edit, prompt: e.target.value })}
-          placeholder="Search the web for news on my topics and report only what is new." /></div>
+          placeholder={folder ? 'Read each new invoice and add its date, sender and total to invoices.csv.' : 'Search the web for news on my topics and report only what is new.'} /></div>
       <div className="row">
         <div className="field"><label htmlFor="r-kind">When to run</label>
           <select id="r-kind" value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value as Routine['kind'] })}>
             <option value="daily">Every day</option><option value="weekly">On chosen days</option><option value="interval">Every few minutes or hours</option>
+            <option value="folder">When a file lands in a folder</option>
           </select></div>
-        {edit.kind === 'interval'
+        {folder
+          ? <div className="field"><label htmlFor="r-pattern">Only files like</label>
+            <input id="r-pattern" value={edit.pattern || ''} onChange={(e) => setEdit({ ...edit, pattern: e.target.value })} placeholder="*.pdf (or leave empty for all)" /></div>
+          : edit.kind === 'interval'
           ? <div className="field"><label htmlFor="r-min">Every (minutes)</label>
             <input id="r-min" type="number" min={5} value={edit.minutes ?? 60} onChange={(e) => setEdit({ ...edit, minutes: Number(e.target.value) })} /></div>
           : <div className="field"><label htmlFor="r-time">At</label>
             <input id="r-time" type="time" value={edit.time || '09:00'} onChange={(e) => setEdit({ ...edit, time: e.target.value })} /></div>}
       </div>
+      {folder ? (
+        <div className="field"><label htmlFor="r-folder">Folder to watch</label>
+          <input id="r-folder" value={edit.folder || ''} onChange={(e) => setEdit({ ...edit, folder: e.target.value })} placeholder="C:\Users\you\Downloads" spellCheck={false} />
+          {common.length ? <div className="chips" role="group" aria-label="Common folders">{common.map((c) => (
+            <button key={c.path} type="button" className={edit.folder === c.path ? 'on' : ''} aria-pressed={edit.folder === c.path} onClick={() => setEdit({ ...edit, folder: c.path })}>{c.name}</button>
+          ))}</div> : null}
+          <small>Files already there are left alone. Each new one starts the routine once.</small></div>
+      ) : null}
       {edit.kind === 'weekly' ? (
         <div className="field"><span className="label">Days</span>
           <div className="days">{DAYS.map((d, i) => {

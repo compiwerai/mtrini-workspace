@@ -167,6 +167,7 @@ TOOLS = [
          "bot": {"type": "string", "description": "The bot's name or id"}, "message": {"type": "string"}}}},
 ]
 ASK_TIMEOUT = 15 * 60
+CREW_WAIT = 570  # under the crew connector's own 10-minute limit, so the asking bot hears "still working"
 
 
 def _find_bot(key: str):
@@ -178,24 +179,47 @@ def _find_bot(key: str):
     raise BotError(f"No bot called {key}. Use list_bots to see them.")
 
 
-async def _call(name: str, args: dict[str, Any]) -> str:
-    from . import conversation, list_bots, runner
+CREW_TOOLS = [
+    {"name": "list_bots", "description": "List the user's other bots: id, name, role and what each is doing. Ask one with "
+     "ask_bot when its role fits the job better than yours.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "ask_bot", "description": "Hand a question or a task to another of the user's bots and wait for its answer (up "
+     "to 10 minutes). It works in its own folder with its own memory and tools. Say everything it needs in the message; "
+     "it cannot see your conversation. Use its answer in your own reply.",
+     "inputSchema": {"type": "object", "required": ["bot", "message"], "properties": {
+         "bot": {"type": "string", "description": "The bot's name or id"}, "message": {"type": "string"}}}},
+]
+
+
+async def _call(name: str, args: dict[str, Any], caller: str = "") -> str:
+    from . import conversation, get, list_bots, runner
+    asker = None
+    if caller:
+        try:
+            asker = get(caller)
+        except BotError:
+            raise BotError("Unknown bot.") from None
     if name == "list_bots":
         return json.dumps([{"id": b.id, "name": b.name, "role": b.role, "doing": runner.state(b.id).get("label") or runner.state(b.id)["status"]}
-                           for b in list_bots()], ensure_ascii=False)
+                           for b in list_bots() if b.id != caller and not (asker and b.paused)], ensure_ascii=False)
     if name == "ask_bot":
         b = _find_bot(str(args.get("bot") or ""))
         text = str(args.get("message") or "").strip()
         if not text:
             raise BotError("Write a message for the bot.")
+        if asker and b.id == asker.id:
+            raise BotError("That is you. Ask another bot.")
         if b.paused:
             raise BotError(f"{b.name} is paused in Mtrini Bots.")
         if runner.busy(b.id):
             raise BotError(f"{b.name} is busy. Try again in a moment.")
         before = {m["id"] for m in conversation(b.id)}
-        task = runner.start_turn(b.id, text[:20000], "mcp")
+        if asker:  # one bot asking another: the answer goes back to the asker, inside the asker's turn
+            task = runner.start_turn(b.id, text[:20000], "crew", shown=text[:20000], asker=asker.name, nested=True)
+        else:
+            task = runner.start_turn(b.id, text[:20000], "mcp")
         try:
-            await asyncio.wait_for(asyncio.shield(task), timeout=ASK_TIMEOUT)
+            await asyncio.wait_for(asyncio.shield(task), timeout=CREW_WAIT if asker else ASK_TIMEOUT)
         except asyncio.TimeoutError:
             return f"{b.name} is still working. Its answer will be in the Mtrini Bots app."
         new = [m for m in conversation(b.id) if m["id"] not in before and m["role"] == "assistant"]
@@ -208,8 +232,9 @@ async def _call(name: str, args: dict[str, Any]) -> str:
     raise BotError(f"Unknown tool {name}.")
 
 
-async def mcp_rpc(msg: dict[str, Any]) -> dict[str, Any] | None:
-    """One JSON-RPC message from an MCP client (streamable HTTP, plain JSON responses)."""
+async def mcp_rpc(msg: dict[str, Any], caller: str = "") -> dict[str, Any] | None:
+    """One JSON-RPC message from an MCP client (streamable HTTP, plain JSON responses). caller: the bot asking, if
+    one of the user's bots is the client (see crew.py)."""
     mid, method = msg.get("id"), msg.get("method")
     if mid is None:
         return None  # a notification
@@ -221,11 +246,11 @@ async def mcp_rpc(msg: dict[str, Any]) -> dict[str, Any] | None:
     if method == "ping":
         return ok({})
     if method == "tools/list":
-        return ok({"tools": TOOLS})
+        return ok({"tools": CREW_TOOLS if caller else TOOLS})
     if method == "tools/call":
         p = msg.get("params") or {}
         try:
-            text = await _call(str(p.get("name")), p.get("arguments") or {})
+            text = await _call(str(p.get("name")), p.get("arguments") or {}, caller)
             return ok({"content": [{"type": "text", "text": text}]})
         except BotError as e:
             return ok({"content": [{"type": "text", "text": str(e)}], "isError": True})

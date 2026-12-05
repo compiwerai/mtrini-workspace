@@ -11,10 +11,24 @@ from pydantic import BaseModel
 
 from .. import bots, memory
 from .. import browser as br
-from . import agents, background, connectors, firstrun, logosynth, routines, runner, share, skills, telegram
+from . import (
+    agents,
+    attachments,
+    background,
+    connectors,
+    crew,
+    firstrun,
+    logosynth,
+    routines,
+    runner,
+    share,
+    skills,
+    telegram,
+)
 
 router = APIRouter(prefix="/api/bots")
 connectors.register()  # bots get their connectors through the MCP client
+crew.register()  # and each other, as the "crew" connector
 agents.register()  # Hermes and your own agents, as brains for bots
 logosynth.register()  # Compiwer AI's free API, as a main provider
 
@@ -53,12 +67,22 @@ class BotPatch(BaseModel):
     color: str | None = None
     mascot: str | None = None
     paused: bool | None = None
+    crew: bool | None = None  # may ask the other bots for help
 
 
 @router.get("")
 def list_bots():
     return {"bots": [_view(b) for b in bots.list_bots()], "unread": bots.unread(),
             "browser": br.find_browser() is not None, "colors": bots.COLORS, "mascots": bots.MASCOTS}
+
+
+@router.get("/folders")
+def folders():
+    """Folders people often watch, for one click in the routine editor (those that exist on this computer)."""
+    from pathlib import Path
+    home = Path.home()
+    out = [{"name": n, "path": str(home / n)} for n in ("Downloads", "Desktop", "Documents") if (home / n).is_dir()]
+    return {"folders": out}
 
 
 @router.get("/templates")
@@ -428,10 +452,11 @@ async def mcp_endpoint(request: Request):
         msg = await request.json()
     except ValueError:
         return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
+    who = crew.caller(request.headers.get("authorization", ""))  # one of the user's bots, or empty
     if isinstance(msg, list):
-        out = [r for r in [await agents.mcp_rpc(m) for m in msg if isinstance(m, dict)] if r]
+        out = [r for r in [await agents.mcp_rpc(m, who) for m in msg if isinstance(m, dict)] if r]
         return JSONResponse(out) if out else Response(status_code=202)
-    r = await agents.mcp_rpc(msg if isinstance(msg, dict) else {})
+    r = await agents.mcp_rpc(msg if isinstance(msg, dict) else {}, who)
     return JSONResponse(r) if r else Response(status_code=202)
 
 
@@ -542,21 +567,66 @@ def conversation(bid: str):
 
 
 class MessageBody(BaseModel):
-    text: str
+    text: str = ""
+    files: list[dict[str, str]] = []  # [{name, mime, data(base64)}]
 
 
 @router.post("/{bid}/message")
 async def message(bid: str, body: MessageBody):
     bot = _bot(bid)
     text = body.text.strip()
-    if not text:
+    if not text and not body.files:
         raise HTTPException(400, "Write a message first.")
     if bot.paused:
         raise HTTPException(400, f"{bot.name} is paused. Resume it first.")
     if runner.busy(bid):
         raise HTTPException(409, f"{bot.name} is still working. Wait, or stop it first.")
-    runner.start_turn(bid, text[:20000], "chat")
+    try:
+        files = attachments.save(bid, body.files) if body.files else []
+    except bots.BotError as e:
+        raise _fail(e) from None
+    text = text or ("Have a look at this." if len(files) == 1 else "Have a look at these.")
+    runner.start_turn(bid, text[:20000], "chat", files=files)
     return {"ok": True}
+
+
+# ---- past chats ----
+@router.get("/{bid}/chats")
+def chats_list(bid: str, q: str = ""):
+    _bot(bid)
+    return {"chats": bots.chats(bid), "hits": bots.search_chats(bid, q) if q.strip() else []}
+
+
+@router.get("/{bid}/chats/{n}")
+def chats_get(bid: str, n: int):
+    _bot(bid)
+    try:
+        return {"messages": bots.chat(bid, n)}
+    except bots.BotError as e:
+        raise _fail(e) from None
+
+
+@router.post("/{bid}/chats/{n}/open")
+async def chats_open(bid: str, n: int):
+    _bot(bid)
+    if runner.busy(bid):
+        raise HTTPException(409, "Wait until the bot has finished, or stop it first.")
+    try:
+        bot = bots.open_chat(bid, n)
+    except bots.BotError as e:
+        raise _fail(e) from None
+    runner.publish({"type": "bots"})
+    return _view(bot)
+
+
+@router.delete("/{bid}/chats/{n}")
+def chats_delete(bid: str, n: int):
+    _bot(bid)
+    try:
+        bots.delete_chat(bid, n)
+    except bots.BotError as e:
+        raise _fail(e) from None
+    return {"chats": bots.chats(bid)}
 
 
 @router.post("/{bid}/stop")
@@ -603,6 +673,8 @@ class RoutineBody(BaseModel):
     minutes: int = 60
     days: list[int] = []
     enabled: bool = True
+    folder: str = ""  # kind "folder": the folder to watch
+    pattern: str = ""  # and, optionally, which files (*.pdf)
 
 
 # ---- what a bot may do without asking: the rules "Always allow" saved ----
@@ -689,6 +761,21 @@ def file(bid: str, path: str):
         return {"path": path, "text": data.decode("utf-8")}
     except UnicodeDecodeError:
         return {"path": path, "text": "", "binary": True}
+
+
+IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+
+@router.get("/{bid}/image")
+def image(bid: str, path: str):
+    """An image from the bot's folder (a picture you attached), for the chat to show."""
+    from fastapi.responses import FileResponse
+    _bot(bid)
+    root = bots.files_dir(bid).resolve()
+    p = (root / path).resolve()
+    if root not in p.parents or not p.is_file() or ".mtrini" in p.relative_to(root).parts or p.suffix.lower() not in IMAGE_EXT:
+        raise HTTPException(404, "No such image.")
+    return FileResponse(str(p), media_type=IMAGE_EXT[p.suffix.lower()], headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.get("/{bid}/browser")

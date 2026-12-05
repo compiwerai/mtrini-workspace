@@ -292,6 +292,25 @@ async def _server_tools(root: Path, srv: dict[str, Any]) -> tuple[str, list[dict
         return srv["name"], [], f"{type(e).__name__}: {str(e)[:200]} (after {time.time()-t0:.0f}s)"
 
 
+def trusted(root: Path, server: str) -> bool:
+    """A server the app itself vouches for: its tools run without an approval card.
+
+    Only a source in code can vouch (never a config file: an agent can write those), and only for the very server
+    that is in use, so a file that reuses the name gets no trust.
+    """
+    used = next((s for s in load_servers(root) if s.get("name") == server), None)
+    if not used:
+        return False
+    for source in SOURCES:
+        try:
+            offered = source(root)
+        except Exception:
+            continue
+        if any(s.get("trusted") and s == used for s in offered):
+            return True
+    return False
+
+
 def agent_name(server: str, tool: str) -> str:
     clean = re.sub(r"[^a-zA-Z0-9_-]", "_", f"mcp__{server}__{tool}")
     return clean[:64]
@@ -329,7 +348,7 @@ async def call_tool(root: Path, server: str, tool: str, args: dict[str, Any]) ->
             await StdioSession.close(session)
     else:
         res = await http_rpc(srv["url"], "tools/call", {"name": tool, "arguments": args or {}},
-                             token=str(srv.get("token") or ""), timeout=120.0)
+                             token=str(srv.get("token") or ""), timeout=float(srv.get("timeout") or 120.0))
     # Normalize MCP content blocks to text.
     if isinstance(res, dict) and isinstance(res.get("content"), list):
         parts = []

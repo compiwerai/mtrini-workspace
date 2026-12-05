@@ -68,7 +68,7 @@ describe('Home', () => {
     fireEvent.change(box, { target: { value: '@quill draft a post about tea' } });
     await waitFor(() => expect((screen.getByLabelText('Send to') as HTMLSelectElement).value).toBe('quill'));
     fireEvent.keyDown(box, { key: 'Enter' });
-    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/quill/message')?.body).toEqual({ text: 'draft a post about tea' }));
+    await waitFor(() => expect(calls.find((c) => c.url === '/api/bots/quill/message')?.body).toEqual({ text: 'draft a post about tea', files: [] }));
     expect(await screen.findByLabelText('Message Quill')).toBeTruthy();  // the chat opens to watch it work
   });
 

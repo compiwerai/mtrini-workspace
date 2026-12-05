@@ -6,6 +6,7 @@ Everything a bot owns is a plain file under `~/.mtrini/bots/<id>/`:
     files/              the bot's own folder (its workspace: notes, drafts, results)
     files/.mtrini/      its memory (memory.md), sessions, browser profile
     conversation.jsonl  what you and the bot said, as the app shows it
+    chats/<n>.jsonl     past conversations ("New conversation" moves the current one here)
     inbox.json          what the bot sent you: briefings, results, approvals
     routines.json       work it does on a schedule
 """
@@ -132,6 +133,7 @@ class Bot:
     created: float = 0.0
     paused: bool = False
     session: int = 1  # bumped by "New conversation": the model starts fresh, the memory stays
+    crew: bool = True  # may ask the user's other bots for help (crew.py)
 
     def public(self) -> dict[str, Any]:
         return asdict(self)
@@ -246,7 +248,7 @@ def update(bid: str, patch: dict[str, Any]) -> Bot:
             if not mascot_key(patch["mascot"]):
                 raise BotError("Unknown mascot.")
             patch = {**patch, "mascot": mascot_key(patch["mascot"])}
-        for key in ("role", "instructions", "provider", "model", "effort", "color", "paused", "mascot"):
+        for key in ("role", "instructions", "provider", "model", "effort", "color", "paused", "mascot", "crew"):
             if key in patch and patch[key] is not None:
                 setattr(bot, key, patch[key])
         if patch.get("name"):
@@ -257,6 +259,7 @@ def update(bid: str, patch: dict[str, Any]) -> Bot:
         bot.role = " ".join(str(bot.role).split())[:80]
         bot.instructions = str(bot.instructions).strip()[:4000]
         bot.paused = bool(bot.paused)
+        bot.crew = bool(bot.crew)
         return save(bot)
 
 
@@ -303,18 +306,146 @@ def seed_starters() -> list[Bot]:
 
 
 def new_conversation(bid: str) -> Bot:
+    """Start a fresh conversation. The one you had goes to past chats, where you can read or reopen it."""
     with _LOCK:
         bot = get(bid)
-        bot.session += 1
-        try:
-            (bot_dir(bid) / "conversation.jsonl").unlink()
-        except OSError:
-            pass
+        _archive_current(bot)
+        bot.session = _next_session(bot)
         return save(bot)
 
 
 def session_id(bot: Bot) -> str:
     return f"bot-{bot.id}-{bot.session}"
+
+
+# ---- past chats: chats/<session>.jsonl, one file per conversation ----
+MAX_CHATS = 200
+
+
+def _chats_dir(bid: str) -> Path:
+    return bot_dir(bid) / "chats"
+
+
+def _chat_numbers(bid: str) -> list[int]:
+    try:
+        return sorted(int(p.stem) for p in _chats_dir(bid).glob("*.jsonl") if p.stem.isdigit())
+    except OSError:
+        return []
+
+
+def _next_session(bot: Bot) -> int:
+    return max([bot.session, *_chat_numbers(bot.id)]) + 1
+
+
+def _archive_current(bot: Bot) -> None:
+    cur = bot_dir(bot.id) / "conversation.jsonl"
+    if not cur.exists():
+        return
+    if cur.stat().st_size == 0:
+        cur.unlink()
+        return
+    _chats_dir(bot.id).mkdir(parents=True, exist_ok=True)
+    cur.replace(_chats_dir(bot.id) / f"{bot.session}.jsonl")
+    for n in _chat_numbers(bot.id)[:-MAX_CHATS]:  # the oldest go once there are too many
+        _forget_chat(bot, n)
+
+
+def _lines(p: Path) -> list[dict[str, Any]]:
+    out = []
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError:
+        return out
+    for ln in text.splitlines():
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            continue
+    return out
+
+
+def _title(msgs: list[dict[str, Any]]) -> str:
+    first = next((m for m in msgs if m.get("role") == "user" and not m.get("routine")), None) or \
+        next((m for m in msgs if m.get("role") == "user"), None) or (msgs[0] if msgs else {})
+    text = " ".join(str(first.get("content") or "").split())
+    return (text[:77] + "...") if len(text) > 80 else (text or "Conversation")
+
+
+def chats(bid: str) -> list[dict[str, Any]]:
+    """Past conversations, newest first: {n, title, started, ended, count}."""
+    get(bid)
+    out = []
+    with _LOCK:
+        for n in _chat_numbers(bid):
+            msgs = _lines(_chats_dir(bid) / f"{n}.jsonl")
+            if msgs:
+                out.append({"n": n, "title": _title(msgs), "started": msgs[0].get("ts", 0), "ended": msgs[-1].get("ts", 0),
+                            "count": len(msgs)})
+    return sorted(out, key=lambda c: c["ended"], reverse=True)
+
+
+def chat(bid: str, n: int) -> list[dict[str, Any]]:
+    p = _chats_dir(bid) / f"{int(n)}.jsonl"
+    if not p.exists():
+        raise BotError("That conversation is gone.")
+    return _lines(p)[-MAX_CONVERSATION:]
+
+
+def open_chat(bid: str, n: int) -> Bot:
+    """Make a past conversation the current one again; the bot picks it up where it was."""
+    with _LOCK:
+        bot = get(bid)
+        p = _chats_dir(bid) / f"{int(n)}.jsonl"
+        if not p.exists():
+            raise BotError("That conversation is gone.")
+        _archive_current(bot)
+        p.replace(bot_dir(bid) / "conversation.jsonl")
+        bot.session = int(n)
+        return save(bot)
+
+
+def _forget_chat(bot: Bot, n: int) -> None:
+    try:
+        (_chats_dir(bot.id) / f"{n}.jsonl").unlink()
+    except OSError:
+        pass
+    from ..agent import session as session_mod  # what the model remembers of it goes too
+
+    try:
+        session_mod._path(files_dir(bot.id), f"bot-{bot.id}-{n}").unlink()
+    except (OSError, ValueError):
+        pass
+
+
+def delete_chat(bid: str, n: int) -> None:
+    with _LOCK:
+        bot = get(bid)
+        if not (_chats_dir(bid) / f"{int(n)}.jsonl").exists():
+            raise BotError("That conversation is gone.")
+        _forget_chat(bot, int(n))
+
+
+def search_chats(bid: str, q: str, limit: int = 40) -> list[dict[str, Any]]:
+    """Messages that contain q, in this conversation (chat None) and past ones, newest first."""
+    words = [w for w in str(q or "").lower().split() if w][:6]
+    if not words:
+        return []
+    get(bid)
+    sources: list[tuple[int | None, list[dict[str, Any]]]] = [(None, conversation(bid))]
+    with _LOCK:
+        sources += [(n, _lines(_chats_dir(bid) / f"{n}.jsonl")) for n in _chat_numbers(bid)]
+    hits = []
+    for n, msgs in sources:
+        title = _title(msgs) if n is not None else "This conversation"
+        for m in msgs:
+            text = " ".join(str(m.get("content") or "").split())
+            low = text.lower()
+            if all(w in low for w in words):
+                at = max(0, low.find(words[0]) - 40)
+                snippet = ("..." if at else "") + text[at:at + 160] + ("..." if at + 160 < len(text) else "")
+                hits.append({"chat": n, "title": title, "id": m.get("id"), "role": m.get("role"), "ts": m.get("ts", 0),
+                             "snippet": snippet})
+    return sorted(hits, key=lambda h: h["ts"], reverse=True)[:limit]
 
 
 # ---- conversation ----
