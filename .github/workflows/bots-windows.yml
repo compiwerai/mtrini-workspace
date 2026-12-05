@@ -34,16 +34,11 @@ jobs:
           # A half-collected zstandard (its folder without its Python code) once broke every model request.
           $bad = Get-ChildItem dist\MtriniBots -Recurse -Directory -Filter zstandard
           if ($bad) { throw "zstandard was bundled: $($bad.FullName)" }
-      - name: Build the installer
+      - name: Build the installer (and smoke-test it)
         shell: pwsh
-        run: |
-          choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" scripts\setup-bots.iss
-          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-          Get-ChildItem installer\MtriniBots-*.exe | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "$h  $($_.Name)" | Out-File -Encoding ascii -NoNewline "$($_.FullName).sha256"
-          }
+        # Our own installer (scripts\bots-setup), compiled with the C# compiler that ships with Windows. It installs
+        # into a throwaway folder, checks the app is there, removes it, and writes the .sha256.
+        run: ./scripts/build-bots-setup.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: mtrini-bots-windows

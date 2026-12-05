@@ -56,4 +56,4 @@ try {
 if (-not $healthy) { throw "Smoke test failed: the app never answered on http://localhost:8789/api/health" }
 
 Write-Host "Done. App: dist\MtriniBots\MtriniBots.exe"
-Write-Host "Setup: iscc scripts\setup-bots.iss  -> installer\MtriniBots-Setup-$version.exe"
+Write-Host "Setup: scripts\build-bots-setup.ps1  -> installer\MtriniBots-Setup-$version.exe"

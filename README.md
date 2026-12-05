@@ -43,7 +43,7 @@ Named bots that keep working and ask before they act:
 
 Bots run on your computer, not on a cloud machine: they work while it is on and awake, and stop when it is off.
 
-Build it on Windows with `scripts\build-bots-exe.ps1`, then `iscc scripts\setup-bots.iss`. In a checkout:
+Build it on Windows with `scripts\build-bots-exe.ps1`, then `scripts\build-bots-setup.ps1` for the installer (no extra tools needed). In a checkout:
 `python -m uvicorn mtrini.bots.app:app --app-dir backend --port 8789`, then open http://127.0.0.1:8789.
 
 ## Pick any brain
